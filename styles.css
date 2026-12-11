@@ -402,3 +402,14 @@ select.ix.right { width: auto; max-width: 60%; text-align: right; }
 .ac-foot { display: flex; justify-content: flex-end; padding: 4px 8px 2px; }
 .ac-list button > span { min-width: 0; }
 #addr-check:empty { display: none; }
+
+/* Celá karta akce podbarvená podle kategorie (stejná barva jako datum a dlaždice v přehledu) */
+.ev.c-red { background: #2e1d20; border-color: #5c2b2d; }
+.ev.c-yellow { background: #2b2619; border-color: #514423; }
+.ev.c-blue { background: #1c2535; border-color: #2d4263; }
+.ev.c-green { background: #1b2b21; border-color: #2c4c36; }
+.ev.c-gray { background: var(--surface-2); }
+.ev.c-dark { background: #1d1d21; border-color: #2a2a2f; }
+.ev.c-dark .ev-title, .ev.c-dark .pr-main { color: var(--muted); }
+.ev:hover { filter: brightness(1.08); }
+.ev.active { border-color: var(--accent) !important; box-shadow: inset 0 0 0 1px var(--accent); }

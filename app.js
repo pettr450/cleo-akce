@@ -51,7 +51,7 @@ const FILTERS = [
   ['vse', 'Nadcházející'], ['chybi', 'Chybí údaje'], ['ok', 'V pořádku'], ['poptavky', 'Poptávky k potvrzení'],
   ['penize', 'Čeká na peníze'], ['archiv', 'Hotové a zrušené'],
 ];
-const APP_VERSION = '0.6 alfa';
+const APP_VERSION = '0.6.2 alfa';
 // Ceny Claude API v USD za milion tokenů [vstup, výstup].
 const PRICES = { 'claude-sonnet-5-5': [2, 10], 'claude-haiku-5-5': [0.1, 0.5], 'claude-opus-5-5': [4, 20] };
 const MONTHS = ['leden', 'únor', 'březen', 'duben', 'květen', 'červen', 'červenec', 'srpen', 'září', 'říjen', 'listopad', 'prosinec'];
@@ -254,7 +254,7 @@ const S = {
   user: null, denied: '', loaded: false, events: [], settings: {},
   month: null, selDay: today(), filter: 'vse', search: '', ov: '', ovDay: '',
   mail: { text: '', target: '', busy: false, result: null, error: '' },
-  year: null, pending: false, quick: null, imp: null, web: null, travelBusy: '', travelErr: {}, travelTried: new Set(),
+  year: null, pending: false, quick: null, imp: null, web: null, addrQ: {}, mapyErr: 0, travelBusy: '', travelErr: {}, travelTried: new Set(),
 };
 let unsubs = [];
 const $app = document.getElementById('app');
@@ -393,7 +393,7 @@ function evCard(e, active = false) {
   const price = z ? '' : hon
     ? `<span class="pr-main">${money(hon)}</span>${ces ? `<span class="pr-sub">s dopravou ${money(hon + ces)}</span>` : ''}`
     : `<span class="pr-none">cena ?</span>${ces ? `<span class="pr-sub">doprava ${money(ces)}</span>` : ''}`;
-  return `<a class="ev ${active ? 'active' : ''}" href="#/akce/${e.id}" ${active ? 'aria-current="true"' : ''}>
+  return `<a class="ev c-${tone(e)} ${active ? 'active' : ''}" href="#/akce/${e.id}" ${active ? 'aria-current="true"' : ''}>
     <div class="datebox db-${tone(e)} ${isDate(e.date) ? '' : 'nodate'}">${box}</div>
     <div class="ev-body">
       <span class="ev-title"><span class="${z ? 'strike' : ''}">${typeMeta(e.type).emo} ${esc(e.title || 'Bez názvu')}</span></span>
@@ -628,10 +628,14 @@ async function mapySuggest(q, limit = 6) {
   const lat = S.settings.homeLat || 49.2;
   const lon = S.settings.homeLon || 16.6;
   const u = `${MAPY}suggest?lang=cs&limit=${limit}&type=poi,regional.address,regional.street,regional.municipality&preferNear=${lon},${lat}&query=${encodeURIComponent(q)}&apikey=${encodeURIComponent(mapyKey())}`;
+  return (await mapyFetch(u)).map(mapyItem).filter((x) => x.lat);
+}
+// Volání Mapy.com; když selže (špatný klíč, omezení na doménu…), zapamatuje si chybu, ať ji aplikace může ukázat.
+async function mapyFetch(u) {
   const res = await fetch(u);
-  if (!res.ok) throw new Error('Mapy.com: chyba ' + res.status);
-  const data = await res.json();
-  return (data.items || []).map(mapyItem).filter((x) => x.lat);
+  if (!res.ok) { S.mapyErr = res.status; throw new Error('Mapy.com: chyba ' + res.status); }
+  S.mapyErr = 0;
+  return (await res.json()).items || [];
 }
 async function photonSuggest(q, limit = 6) {
   const lat = S.settings.homeLat || 49.2;
@@ -640,11 +644,11 @@ async function photonSuggest(q, limit = 6) {
   const data = await res.json();
   return (data.features || []).map((f) => {
     const pr = f.properties || {};
-    return { name: pr.name && !pr.housenumber ? pr.name : '', label: '', town: pr.city || pr.town || pr.village || '', parts: [pr.district, pr.locality].filter(Boolean),
+    return { name: pr.name && pr.name !== pr.street && pr.name !== (pr.city || pr.town || pr.village) ? pr.name : '', label: '', town: pr.city || pr.town || pr.village || '', parts: [pr.district, pr.locality].filter(Boolean),
       text: acFormat(pr), precise: !!(pr.street || pr.housenumber), lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], street: pr.street || '' };
   });
 }
-const placeSearch = (q, limit) => (mapyKey() ? mapySuggest(q, limit).catch(() => photonSuggest(q, limit)) : photonSuggest(q, limit));
+const placeSearch = (q, limit) => (mapyKey() && !S.mapyErr ? mapySuggest(q, limit).catch(() => photonSuggest(q, limit)) : photonSuggest(q, limit));
 // Zastávky a parkoviště nejsou místo, kde se hraje.
 const NOT_VENUE = /zast[aá]vka|n[aá]dra[zž][ií]|parkovi[sš]t[eě]|ulice|bankomat/i;
 
@@ -661,32 +665,46 @@ const VENUE_WORD = /kultur|d[uů]m|s[aá]l|statek|sokol|hosp|hostin|restaur|z[a�
 // Štítky z mapy, které označují místo, kde se dá hrát.
 const VENUE_OK = /restaura|hostin|hospod|pohostin|kultur|s[aá]l|sokol|z[aá]mek|statek|obecn|spr[aá]vn[ií] [uú]řad|kostel|kaple|hotel|penzion|vina[rř]|sklep|klub|bar|divadl|kino|amfit|are[aá]l|farm|ml[yý]n|stodol|zahrad|park|chr[aá]m|kl[aá][sš]ter|spole[cč]ensk|spolkov|hasi[cč]|historick[aá] budova|trh/i;
 async function mapyGeocode(q, type, limit) {
-  const r = await fetch(`${MAPY}geocode?lang=cs&limit=${limit}&type=${type}&query=${encodeURIComponent(q)}&apikey=${encodeURIComponent(mapyKey())}`);
-  return ((await r.json()).items || []).map(mapyItem);
+  return (await mapyFetch(`${MAPY}geocode?lang=cs&limit=${limit}&type=${type}&query=${encodeURIComponent(q)}&apikey=${encodeURIComponent(mapyKey())}`)).map(mapyItem);
 }
-async function mapySuggestIn(q, locality, limit) {
-  const r = await fetch(`${MAPY}suggest?lang=cs&limit=${limit}&type=poi&query=${encodeURIComponent(q)}&locality=${encodeURIComponent(locality)}&apikey=${encodeURIComponent(mapyKey())}`);
-  return ((await r.json()).items || []).map(mapyItem).filter((x) => x.lat);
+const useMapy = () => mapyKey() && !S.mapyErr;
+// Hledání v jedné obci. Mapy.com umí omezit na obec, OpenStreetMap dostane obec do dotazu.
+async function searchIn(q, town, limit) {
+  if (useMapy()) {
+    try { return (await mapyFetch(`${MAPY}suggest?lang=cs&limit=${limit}&type=poi&query=${encodeURIComponent(q)}&locality=${encodeURIComponent(town)}&apikey=${encodeURIComponent(mapyKey())}`)).map(mapyItem).filter((x) => x.lat); } catch { /* OpenStreetMap */ }
+  }
+  return photonSuggest(`${q} ${town}`, limit);
 }
 // Která slova z dotazu jsou obec (může jich být víc se stejným jménem, pak nabídne obě).
-async function mapyTowns(tokens) {
+async function findTowns(tokens) {
   for (const w of tokens) {
-    const towns = (await mapyGeocode(w, 'regional.municipality', 3)).filter((x) => norm(x.text).startsWith(stem(norm(w))));
+    let towns = [];
+    if (useMapy()) {
+      try { towns = (await mapyGeocode(w, 'regional.municipality', 3)).filter((x) => norm(x.text).startsWith(stem(norm(w)))); } catch { /* OpenStreetMap */ }
+    }
+    if (!towns.length && !useMapy()) {
+      towns = (await photonSuggest(w, 5)).filter((x) => !x.precise && norm(x.name || x.text).startsWith(stem(norm(w)))).map((x) => ({ ...x, text: x.name || x.text }));
+    }
     if (towns.length) return towns.slice(0, 2).map((t) => ({ ...t, word: w }));
   }
   return [];
 }
 
-async function suggestAddress(e) {
-  if (!e || e.address || !e.place || e.status === 'zruseno') return;
-  const q = e.place.trim();
-  const k = e.id + '|' + q;
+// Návrh adresy, když je u akce jen místo („Utopie Brno“, „Hostěnice kulturní dům“).
+// 1) přesná shoda názvu i obce, 2) podobná místa v obci (sál, hostinec, obecní úřad…), 3) jinak řekne, že nic nenašel, a nabídne hledat jinak.
+async function suggestAddress(e, query) {
+  if (!e || e.address || e.status === 'zruseno') return;
+  const q = (query || S.addrQ[e.id] || e.place || '').trim();
+  if (!q) return;
+  const k = e.id + '|' + q + '|' + (useMapy() ? 'mapy' : 'osm');
   if (addrTried.has(k)) return;
-  addrTried.set(k, null);
+  sugLast[e.id] = k;
+  addrTried.set(k, { state: 'busy', q });
+  paintSug(e);
+  let out;
   try {
     const tokens = q.split(/[\s,;()/–\-]+/).filter((w) => w.length >= 3);
     const words = tokens.map(norm);
-    // 1) Přesně: název i obec sedí.
     const items = await placeSearch(q, 10);
     let list = items.filter((x) => {
       if (!x.precise && !x.name) return false;
@@ -699,42 +717,48 @@ async function suggestAddress(e) {
     }).slice(0, 4);
     let mode = 'exact';
     let townName = '';
-    // 2) Nic přesného: hledá v obci podobná místa (části názvu, pak sály, hostince, sokolovny…).
-    if (!list.length && mapyKey()) {
-      const towns = await mapyTowns(tokens);
+    let rest = '';
+    if (!list.length) {
+      const towns = await findTowns(tokens);
+      townName = towns.map((t) => t.text).filter((x, i, a) => a.indexOf(x) === i).join(' / ');
       const found = [];
       for (const t of towns) {
-        const rest = tokens.filter((w) => w !== t.word);
-        const venueIntent = rest.some((w) => VENUE_WORD.test(w));
-        // Jen když jde o druh místa („kulturní dům“), zkusí i podobná místa v obci. U jména („Lutyňský Martin“) ne.
-        const queries = venueIntent
-          ? [rest.join(' '), ...rest.filter((w) => w.length >= 4).map((w) => stem(norm(w))), ...VENUES].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i)
-          : [rest.join(' ')].filter(Boolean);
+        const restT = tokens.filter((w) => w !== t.word);
+        rest = restT.join(' ');
+        const venueIntent = !restT.length || restT.some((w) => VENUE_WORD.test(w));
+        // U druhu místa („kulturní dům“) nabídne i jiná místa v obci, kde se hraje. U jména člověka („Lutyňský Martin“) ne.
+        const queries = (venueIntent ? [rest, ...restT.filter((w) => w.length >= 4).map((w) => stem(norm(w))), ...VENUES] : [rest]).filter(Boolean).filter((x, i, a) => a.indexOf(x) === i);
         for (const qq of queries) {
-          const r = await mapySuggestIn(qq, t.text, 8);
-          r.filter((x) => norm([x.town, ...x.parts].join(' ')).includes(stem(norm(t.word))) && (x.precise || x.name) && !NOT_PLACE.test(x.label) && !NOT_VENUE.test(x.label)
-            && (venueIntent ? VENUE_OK.test(x.label + ' ' + x.name) : rest.some((w) => norm(x.name).includes(stem(norm(w))))))
+          const r = await searchIn(qq, t.text, 8);
+          r.filter((x) => norm([x.town, ...x.parts, x.text].join(' ')).includes(stem(norm(t.word))) && (x.precise || x.name) && !NOT_PLACE.test(x.label) && !NOT_VENUE.test(x.label)
+            && (venueIntent ? VENUE_OK.test(x.label + ' ' + x.name) : restT.some((w) => norm(x.name).includes(stem(norm(w))))))
             .forEach((x) => { if (!found.some((y) => y.name === x.name && y.text === x.text)) found.push(x); });
           if (found.length >= 5) break;
         }
       }
       list = found.slice(0, 5);
-      mode = 'similar';
-      townName = towns.map((t) => t.text).join(' / ');
-      if (!list.length) return; // obec je známá a cestovné se spočítá orientačně podle ní, víc navrhovat nemá smysl
+      mode = list.length ? 'similar' : 'none';
     }
-    if (!list.length) return;
-    addrTried.set(k, { list, mode, town: townName, rest: tokens.filter((w) => !townName || !norm(townName).includes(stem(norm(w)))).join(' ') });
-    const box = document.getElementById('addr-sug');
-    if (box && route().id === e.id) box.innerHTML = addrSugHtml(e);
-  } catch { /* bez návrhu */ }
+    out = { state: 'done', q, list, mode, town: townName, rest };
+  } catch (err) {
+    out = { state: 'done', q, list: [], mode: 'none', err: err.message };
+  }
+  addrTried.set(k, out);
+  paintSug(e);
+}
+// Poslední hledání u akce (klíč se nemění, ani když Mapy.com během hledání selžou a přepne se na OpenStreetMap).
+const sugLast = {};
+const sugKey = (e) => sugLast[e.id] || '';
+function paintSug(e) {
+  const box = document.getElementById('addr-sug');
+  if (box && route().id === e.id && document.activeElement?.id !== 'addr-q') box.innerHTML = addrSugHtml(e);
 }
 // Kontrola zadané adresy: najde ji na mapě, uloží přesné souřadnice pro Google Maps a upozorní, když něco nesedí.
 const addrCheck = new Map();
 const km = (a, b) => { const R = 6371; const r = Math.PI / 180; const dLa = (b.lat - a.lat) * r; const dLo = (b.lon - a.lon) * r;
   return 2 * R * Math.asin(Math.sqrt(Math.sin(dLa / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLo / 2) ** 2)); };
 async function checkAddress(e) {
-  if (!e || !e.address || !mapyKey() || e.status === 'zruseno') return;
+  if (!e || !e.address || !useMapy() || e.status === 'zruseno') return;
   const k = e.id + '|' + e.address;
   if (addrCheck.has(k) || e.geoCheck?.q === e.address) return; // každou adresu ověří jen jednou
   addrCheck.set(k, { state: 'busy' });
@@ -754,12 +778,12 @@ async function checkAddress(e) {
       // Sedí obec z adresy s místem akce? (např. místo „Olomouc“ a adresa na druhém konci republiky)
       if (res.state === 'ok' && e.place) {
         const tokens = e.place.split(/[\s,;()/–\-]+/).filter((w) => w.length >= 3);
-        const towns = await mapyTowns(tokens);
+        const towns = await findTowns(tokens);
         const t = towns[0];
         if (t && norm(t.text) !== norm(h.town) && km(t, h) > 25) res = { ...res, state: 'warn', msg: `U místa je „${e.place}“, ale adresa leží v obci ${h.town}, asi ${Math.round(km(t, h))} km od ${t.text}. Zkontrolujte, která platí.` };
       }
     }
-  } catch { addrCheck.delete(k); return; }
+  } catch { addrCheck.set(k, { state: 'fail' }); return; } // bez opakování dokola
   addrCheck.set(k, res);
   const at = new Date().toISOString();
   if (res.state === 'ok') {
@@ -783,15 +807,21 @@ function addrCheckHtml(e) {
 }
 
 function addrSugHtml(e) {
-  const S2 = addrTried.get(e.id + '|' + (e.place || '').trim());
-  if (!S2 || e.address) return '';
-  const { list, mode, town, rest } = S2;
+  if (e.address || e.status === 'zruseno' || (!e.place && !S.addrQ[e.id])) return '';
+  const R = addrTried.get(sugKey(e));
+  if (!R || R.hidden) return '';
+  if (R.state === 'busy') return '<div class="sugbox"><span class="small">📍 Hledám místo na mapě…</span></div>';
+  const { list, mode, town, rest, q } = R;
   const head = mode === 'exact' ? `📍 Na mapě jsem našel${list.length > 1 ? ' (vyberte):' : ':'}`
-    : mode === 'similar' ? `📍 „${esc(rest)}“ v obci ${esc(town)} na mapě není. Místa v obci, kde se může hrát (vyberte, nebo dohledejte na internetu):`
-    : `📍 V obci ${esc(town)} jsem na mapě nic vhodného nenašel. Zkuste „Dohledat na internetu“ nebo napište adresu.`;
-  return `<div class="sugbox"><span class="small">${head}</span>
+    : mode === 'similar' ? `📍 „${esc(rest || q)}“ v obci ${esc(town)} na mapě není. Nemysleli jste některé z míst v obci?`
+    : town ? `📍 „${esc(rest || q)}“ v obci ${esc(town)} na mapě nenašel a nic podobného tam není. Zkuste hledat jinak nebo na internetu.`
+    : `📍 „${esc(q)}“ jsem na mapě nenašel. Zkuste hledat jinak (třeba jen obec, nebo „obecní úřad Hostěnice“) nebo na internetu.`;
+  const err = S.mapyErr ? `<span class="tiny err">Mapy.com teď nefungují (chyba ${S.mapyErr}), hledám přes OpenStreetMap. Zkontrolujte klíč v Nastavení.</span>` : '';
+  return `<div class="sugbox"><span class="small">${head}</span>${err}
     ${list.map((x, i) => `<button class="sugopt" data-a="addr-use" data-v="${i}"><b>${esc(x.name || x.text)}</b>${x.label ? ` <span class="tiny">${esc(x.label)}</span>` : ''}${x.name ? `<br><span class="small">${esc(x.text)}</span>` : ''}</button>`).join('')}
-    <div class="row"><button class="btn btn-sm btn-ghost" data-a="addr-no">${list.length ? 'Nic z toho' : 'Zavřít'}</button>${mapyKey() ? mapyLogo() : ''}</div></div>`;
+    <form class="addtask" id="addr-search"><label class="sr-only" for="addr-q">Hledat jinak</label>
+      <input class="in" id="addr-q" value="${esc(q)}" placeholder="např. obecní úřad Hostěnice"><button class="btn btn-sm" type="submit">Hledat jinak</button></form>
+    <div class="row"><button class="btn btn-sm btn-ghost" data-a="addr-no">${list.length ? 'Nic z toho' : 'Zavřít'}</button>${useMapy() ? mapyLogo() : ''}</div></div>`;
 }
 // Mapy.com vyžadují u výsledků hledání své logo (jejich podmínky).
 const mapyLogo = () => '<a class="mapylogo" href="https://mapy.com/" target="_blank" rel="noopener" title="Hledání: Mapy.com"><img src="https://api.mapy.com/img/api/logo.svg" alt="Mapy.com" height="12"></a>';
@@ -1849,7 +1879,8 @@ function viewSettings() {
     <form id="mapy" class="stack">
       ${inp('mapyKey', 'API klíč z developer.mapy.com', s.mapyKey || '', 'text', 'autocomplete="off" spellcheck="false" placeholder="vložte klíč"')}
       <span class="tiny">S klíčem hledá adresy, podniky i místa jako „tržnice Olomouc“ přes Mapy.com a trasu počítá po českých silnicích. Navigace se dál otevírá v Google Maps. Bez klíče se použije OpenStreetMap. Zdarma 250 000 kreditů měsíčně, jedno hledání stojí 4.</span>
-      <button class="btn" type="submit">Uložit</button>
+      <div class="btn-row tight"><button class="btn" type="submit">Uložit</button><button class="btn btn-ghost" type="button" data-a="mapy-test">Vyzkoušet klíč</button></div>
+      <span class="small" id="mapy-status">${S.mapyErr ? `<span class="err">Poslední pokus selhal (chyba ${S.mapyErr}).</span>` : ''}</span>
     </form></section>
   <section class="card"><h2>Doprava</h2>
     <form id="travel" class="stack">
@@ -2020,13 +2051,25 @@ document.addEventListener('click', async (ev) => {
     if (a === 'web-lookup') await webLookup(el);
     if (a === 'web-apply') await webApply();
     if (a === 'web-close') { S.web = null; document.getElementById('web-out').innerHTML = ''; }
+    if (a === 'mapy-test') {
+      const out = document.getElementById('mapy-status');
+      const key = document.getElementById('f-mapyKey').value.trim();
+      if (!key) { out.innerHTML = '<span class="err">Nejdřív vložte klíč.</span>'; return; }
+      out.textContent = 'Zkouším…';
+      try {
+        const res = await fetch(`${MAPY}geocode?lang=cs&limit=1&type=regional.municipality&query=Hostěnice&apikey=${encodeURIComponent(key)}`);
+        const d = await res.json().catch(() => ({}));
+        if (res.ok && d.items?.length) { S.mapyErr = 0; out.innerHTML = '<span class="t-green">✓ Klíč funguje, Mapy.com odpovídají.</span>' + (key !== mapyKey() ? ' Nezapomeňte kliknout na Uložit.' : ''); }
+        else out.innerHTML = `<span class="err">Nefunguje (chyba ${res.status}${d.message ? ': ' + esc(d.message) : ''}). ${res.status === 401 || res.status === 403 ? 'Zkontrolujte klíč a v projektu na developer.mapy.com v části Referery adresu pettr450.github.io.' : ''}</span>`;
+      } catch (err) { out.innerHTML = `<span class="err">Nepodařilo se spojit: ${esc(err.message)}</span>`; }
+    }
     if (a === 'addr-ok' && e) {
       await updateDoc(evRef(e.id), { 'geoCheck.confirmed': true, updatedAt: serverTimestamp(),
         history: arrayUnion(histEntry('ručně', [{ label: 'Adresa', from: '', to: 'potvrzena jako správná: ' + e.address }])) });
     }
-    if (a === 'addr-no') { addrTried.set(e.id + '|' + (e.place || '').trim(), null); document.getElementById('addr-sug').innerHTML = ''; }
+    if (a === 'addr-no') { const R = addrTried.get(sugKey(e)); if (R) R.hidden = true; document.getElementById('addr-sug').innerHTML = ''; }
     if (a === 'addr-use' && e) {
-      const sug = (addrTried.get(e.id + '|' + (e.place || '').trim())?.list || [])[+el.dataset.v || 0];
+      const sug = (addrTried.get(sugKey(e))?.list || [])[+el.dataset.v || 0];
       if (sug) {
         await updateDoc(evRef(e.id), { address: sug.text, geo: { lat: sug.lat, lon: sug.lon }, updatedAt: serverTimestamp(),
           history: arrayUnion(histEntry('mapa', [{ label: 'Adresa (dohledána na mapě, potvrzeno)', from: '', to: (sug.name ? sug.name + ' – ' : '') + sug.text }])) });
@@ -2167,8 +2210,17 @@ document.addEventListener('submit', async (ev) => {
       toast('Uloženo');
     }
     if (f.id === 'mapy') {
+      S.mapyErr = 0;
       await setDoc(doc(db, 'settings', 'main'), { mapyKey: f.mapyKey.value.trim() }, { merge: true });
       toast('Uloženo');
+    }
+    if (f.id === 'addr-search') {
+      const e = find(route().id);
+      const q = f.querySelector('#addr-q').value.trim();
+      if (!e || !q) return;
+      S.addrQ[e.id] = q;
+      document.activeElement?.blur();
+      await suggestAddress(e, q);
     }
     if (f.id === 'tpl') {
       await setDoc(doc(db, 'settings', 'main'), { tasks: f.tasks.value.split('\n').map((x) => x.trim()).filter(Boolean) }, { merge: true });
