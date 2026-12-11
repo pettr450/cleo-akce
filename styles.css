@@ -157,7 +157,7 @@ textarea.big { min-height: 260px; font-size: 14px; }
 .quick a { min-height: 60px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-decoration: none; color: var(--ink); font-size: 12px; font-weight: 700; }
 .kv { display: flex; flex-direction: column; font-size: 14px; line-height: 1.45; }
 .kv span:first-child { font-size: 12px; color: var(--muted); font-weight: 700; }
-.kv span:last-child { white-space: pre-line; overflow-wrap: anywhere; }
+.kv span:last-child { white-space: pre-line; overflow-wrap: break-word; }
 .map { width: 100%; height: 190px; border: 0; border-radius: 12px; background: var(--surface-2); }
 .task { display: flex; align-items: center; gap: 12px; min-height: 46px; width: 100%; padding: 0 4px; border: none; background: transparent; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; color: var(--ink); }
 .task .box { width: 24px; height: 24px; flex-shrink: 0; border-radius: 7px; border: 2px solid var(--muted); display: grid; place-items: center; color: transparent; }
@@ -168,11 +168,11 @@ textarea.big { min-height: 260px; font-size: 14px; }
 .hist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .hist li { border-left: 2px solid var(--line); padding: 0 0 14px 14px; position: relative; }
 .hist li::before { content: ""; position: absolute; left: -6px; top: 4px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
-.hist .ch { font-size: 13px; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere; }
+.hist .ch { font-size: 13px; line-height: 1.5; color: var(--ink-2); overflow-wrap: break-word; }
 .hist s { color: var(--muted); }
 .mail { border-top: 1px solid var(--line); padding-top: 10px; }
 .mail summary { cursor: pointer; min-height: 40px; display: flex; flex-direction: column; justify-content: center; font-size: 14px; font-weight: 700; }
-.mail pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 13px; line-height: 1.5; color: var(--ink-2); background: var(--bg); border-radius: 10px; padding: 12px; max-height: 420px; overflow: auto; margin: 8px 0 0; }
+.mail pre { white-space: pre-wrap; overflow-wrap: break-word; font: inherit; font-size: 13px; line-height: 1.5; color: var(--ink-2); background: var(--bg); border-radius: 10px; padding: 12px; max-height: 420px; overflow: auto; margin: 8px 0 0; }
 
 /* ---------- Formulář ---------- */
 .rowbox { border: 1px solid var(--line); border-radius: 14px; padding: 10px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
@@ -181,11 +181,16 @@ textarea.big { min-height: 260px; font-size: 14px; }
 .reason { border: 1px solid #6b5a22; background: #2a2516; border-radius: 14px; padding: 12px; }
 
 /* ---------- Návrh z e-mailu ---------- */
-.diff { width: 100%; border-collapse: collapse; font-size: 14px; }
-.diff td, .diff th { border-top: 1px solid var(--line); padding: 8px 6px; vertical-align: top; text-align: left; overflow-wrap: anywhere; }
-.diff th { font-size: 12px; color: var(--muted); }
-.diff .old { color: var(--muted); text-decoration: line-through; }
-.diff .new { color: var(--ink); font-weight: 700; }
+.changes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.chg { display: flex; gap: 12px; align-items: flex-start; padding: 12px 2px; border-top: 1px solid var(--line); cursor: pointer; }
+.changes li:first-child .chg { border-top: none; }
+.chg input { width: 22px; height: 22px; margin: 1px 0 0; accent-color: var(--accent); flex-shrink: 0; }
+.chg-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.chg-label { font-size: 12px; font-weight: 700; color: var(--muted); }
+.chg-val { font-size: 15px; line-height: 1.45; overflow-wrap: break-word; }
+.chg-val s { color: var(--muted); }
+.chg-val .arrow { color: var(--muted); }
+.chg:has(input:not(:checked)) .chg-val { opacity: .45; }
 
 .login { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
 .login .card { max-width: 380px; width: 100%; }
@@ -200,3 +205,53 @@ textarea.big { min-height: 260px; font-size: 14px; }
 @media (max-width: 420px) { .tabs a { padding: 12px 8px; font-size: 13px; } }
 .warnbox { background: #4d2222; color: #ffd0ca; border-radius: 12px; padding: 10px 12px; font-size: 13px; font-weight: 600; line-height: 1.5; margin: 0; }
 .warnbox a { color: #fff; }
+
+/* ---------- Doladění rozložení ---------- */
+.tab-ic { display: none; }
+.tasks { display: flex; flex-direction: column; }
+.task { min-height: 44px; }
+.grid2 { align-items: end; }
+.rowbox .del { min-height: 36px; padding: 0 10px; font-size: 13px; }
+.quick a { padding: 6px 4px; text-align: center; line-height: 1.25; }
+.kv + .kv { margin-top: 2px; }
+.card h3 { margin: 4px 0 0; font-size: 14px; font-weight: 800; }
+@media (max-width: 520px) {
+  .long { display: none; }
+  .tab-ic { display: inline-flex; }
+  .tab-tx { display: none; }
+  .tabs { justify-content: space-between; }
+  .tabs a { flex: 1 0 auto; padding: 12px 6px; font-size: 13.5px; display: flex; align-items: center; justify-content: center; }
+  .add { min-height: 40px; padding: 0 14px; }
+  .hero h1 { font-size: 21px; }
+  .card { padding: 14px; }
+}
+.short { display: none; }
+@media (max-width: 520px) { .short { display: inline; } }
+
+/* ---------- Detail přes celou šířku se seznamem vpravo ---------- */
+.wrap.wide { max-width: 1440px; }
+.split { display: block; }
+.split-main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.side { display: none; }
+.dgrid { display: flex; flex-direction: column; gap: 16px; }
+.dcol { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+@media (min-width: 1000px) {
+  .split { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; align-items: start; }
+  .side { display: flex; position: sticky; top: 76px; max-height: calc(100vh - 92px); overflow: auto; gap: 10px; }
+  .side .ev { padding: 8px 10px; }
+  .side .datebox { width: 46px; }
+  .side .datebox .d { font-size: 17px; }
+  .side .ev-title { font-size: 14px; }
+}
+@media (min-width: 1280px) {
+  .dgrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+}
+.ev.active { border-color: var(--accent); background: #33282c; }
+
+/* ---------- Upozornění ---------- */
+.notebox { background: #3a3218; color: #f6e2a4; border-radius: 12px; padding: 10px 12px; font-size: 13px; line-height: 1.5; }
+.notebox a, .warnbox a { color: #fff; font-weight: 700; }
+.b-warn { background: #4a3d16; color: #f6d77e; }
+/* Jednotná šířka záhlaví a obsahu */
+.top-in, .wrap, .wrap.wide { max-width: 1360px; }
+.wrap.narrow { max-width: 780px; }
