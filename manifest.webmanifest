@@ -1,6 +1,6 @@
 {
-  "name": "Cleo – akce",
-  "short_name": "Cleo akce",
+  "name": "Cleo",
+  "short_name": "Cleo",
   "start_url": "./#/prehled",
   "scope": "./",
   "display": "standalone",
