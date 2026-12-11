@@ -1,7 +1,7 @@
 // Offline režim: aplikace se otevře i bez signálu.
-// Vlastní soubory: vždy nejdřív z internetu (nová verze se projeví hned), bez signálu z mezipaměti.
+// Vlastní soubory: vždy nejdřív z internetu (nová verze se projeví hned po obnovení stránky), bez signálu z mezipaměti.
 // Knihovny Firebase a písmo: z mezipaměti (adresy mají v sobě verzi, nemění se).
-const CACHE = 'cleo-v1';
+const CACHE = 'cleo-v2';
 const SHELL = ['./', 'index.html', 'app.js', 'config.js', 'styles.css', 'icon.svg', 'manifest.webmanifest'];
 const STATIC = /^https:\/\/(www\.gstatic\.com\/firebasejs\/|fonts\.googleapis\.com\/|fonts\.gstatic\.com\/)/;
 
@@ -26,7 +26,8 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   if (new URL(url).origin !== self.location.origin) return;
-  e.respondWith(fetch(req).then((res) => {
+  // no-cache: vždy se zeptá GitHubu, jestli není nová verze (jinak by prohlížeč až 10 minut držel starou).
+  e.respondWith(fetch(req, { cache: 'no-cache' }).then((res) => {
     if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
     return res;
   }).catch(() => caches.match(req, { ignoreSearch: true }).then((hit) => hit || caches.match('index.html'))));
