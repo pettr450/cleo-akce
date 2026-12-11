@@ -296,11 +296,11 @@ select.ix.right { width: auto; max-width: 60%; text-align: right; }
 .ix.small, .ix.role { font-size: 14px; font-weight: 500; color: var(--ink-2); }
 .ix.num { text-align: right; }
 .ix.chipsel { width: auto; max-width: 100%; height: 28px; padding: 0 24px 0 10px; border-radius: 999px; font-size: 13px; font-weight: 700; background-color: var(--surface-2); border-color: var(--line); }
-.ix.chipsel.s-poptavka { background-color: #4a3d16; color: #f6d77e; border-color: transparent; }
+.ix.chipsel.s-poptavka { background-color: #1c3555; color: #9cc6ff; border-color: transparent; }
 .ix.chipsel.s-potvrzeno { background-color: #1d4229; color: #8fe0a8; border-color: transparent; }
-.ix.chipsel.s-ceka { background-color: #1c3555; color: #9cc6ff; border-color: transparent; }
+.ix.chipsel.s-ceka { background-color: #35353b; color: #c9c5c8; border-color: transparent; }
 .ix.chipsel.s-zaplaceno { background-color: #35353b; color: #c9c5c8; border-color: transparent; }
-.ix.chipsel.s-zruseno { background-color: #4d2222; color: #ffaaa0; border-color: transparent; }
+.ix.chipsel.s-zruseno { background-color: #35353b; color: #c9c5c8; border-color: transparent; text-decoration: line-through; }
 .fact .ix { font-size: 15px; }
 .il { position: relative; display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; align-items: center; gap: 4px; min-width: 0; }
 .il > label { font-size: 12.5px; font-weight: 700; color: var(--muted); }
@@ -383,3 +383,21 @@ select.ix.right { width: auto; max-width: 60%; text-align: right; }
   .fact .ix { font-size: 16px; }
   .formbar .btn-row > a.btn { display: none; }
 }
+
+/* Import z e-mailů */
+.imp.off { opacity: .5; }
+.imp-head { min-height: 0; font-size: 15px; align-items: flex-start; }
+.imp-head input { margin-top: 2px; }
+
+/* Cena vpravo na kartě akce */
+.price { flex-shrink: 0; align-self: flex-start; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; padding-top: 1px; }
+.pr-main { font-size: 15px; font-weight: 800; white-space: nowrap; }
+.pr-sub { font-size: 11.5px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.pr-none { font-size: 12px; font-weight: 700; color: var(--warn); white-space: nowrap; }
+@media (max-width: 520px) { .pr-main { font-size: 14px; } .pr-sub { font-size: 11px; } }
+.side .pr-sub { display: none; }
+
+/* Návrhy z mapy a z internetu (čekají na potvrzení) */
+.sugbox { background: #1c2a3d; border: 1px solid #2c4466; border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.sugbox.web .changes .chg { padding: 8px 2px; }
+#addr-sug:empty, #web-out:empty { display: none; }
