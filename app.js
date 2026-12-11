@@ -1,0 +1,978 @@
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js';
+import {
+  getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, onAuthStateChanged, signOut,
+} from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js';
+import {
+  initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, onSnapshot,
+  addDoc, setDoc, getDoc, updateDoc, deleteDoc, serverTimestamp, arrayUnion,
+} from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js';
+import { firebaseConfig, ALLOWED_EMAILS, APP_NAME } from './config.js';
+
+/* ================= Konstanty ================= */
+
+const STATUS = {
+  poptavka: { label: 'Poptávka', cls: 's-poptavka' },
+  potvrzeno: { label: 'Potvrzeno', cls: 's-potvrzeno' },
+  ceka: { label: 'Čeká na platbu', cls: 's-ceka' },
+  zaplaceno: { label: '✓ Zaplaceno', cls: 's-zaplaceno' },
+  zruseno: { label: 'Zrušeno', cls: 's-zruseno' },
+};
+const TYPES = ['Svatba', 'Firemní akce', 'Koncert', 'Soukromá oslava', 'Pohřeb / smuteční obřad', 'Zkouška', 'Jiné'];
+const PAY = { faktura: 'Fakturou', prevod: 'Převodem (po akci)', hotove: 'Hotově na místě', qr: 'QR / karta na místě' };
+const ONSITE = ['hotove', 'qr'];
+const SOURCES = {
+  email: 'E-mail', web: 'Web / formulář', instagram: 'Instagram', facebook: 'Facebook', telefon: 'Telefon',
+  doporuceni: 'Doporučení', opakovany: 'Stálý klient', jine: 'Jiné',
+};
+const INFO = [
+  ['ozvuceni', 'Ozvučení'], ['elektrina', 'Elektřina'], ['dest', 'Stín / déšť'], ['dresscode', 'Dress code'],
+  ['jidlo', 'Jídlo a pití'], ['hoste', 'Počet hostů'], ['repertoar', 'Repertoár'], ['pokyn', 'Kdo dává pokyn k nástupu'],
+];
+// Pole, která se porovnávají v historii a která může vyplnit AI z e-mailu.
+const FIELDS = [
+  ['title', 'Název'], ['type', 'Typ'], ['status', 'Stav'], ['date', 'Datum'], ['start', 'Začátek'], ['end', 'Konec'],
+  ['departure', 'Odjezd'], ['source', 'Odkud přišla'], ['place', 'Místo'], ['address', 'Adresa'], ['spot', 'Kde přesně hraje'],
+  ['parking', 'Parkování a vykládka'], ['planB', 'Plán B při dešti'],
+  ['fee.honorar', 'Honorář'], ['fee.cestovne', 'Cestovné'], ['fee.zaloha', 'Záloha'], ['fee.method', 'Způsob platby'],
+  ['fee.invoice', 'Číslo faktury'],
+  ...INFO.map(([k, l]) => ['info.' + k, l]),
+];
+const MONEY_KEYS = ['fee.honorar', 'fee.cestovne', 'fee.zaloha'];
+const DEFAULT_TASKS = [
+  'Potvrdit termín', 'Poslat nabídku / cenu', 'Smlouva podepsaná', 'Záloha zaplacena', 'Harmonogram od klienta',
+  'Repertoár domluven', 'Faktura / doplatek odeslán', 'Doplatek přijat',
+];
+const MODELS = [
+  ['claude-sonnet-5-5', 'Sonnet 5.5 (doporučeno, cca do 0,50 Kč za e-mail)'],
+  ['claude-haiku-5-5', 'Haiku 5.5 (nejlevnější, haléře)'],
+  ['claude-opus-5-5', 'Opus 5.5 (nejpřesnější, dražší)'],
+];
+const FILTERS = [
+  ['nadchazejici', 'Nadcházející'], ['poptavky', 'Poptávky'], ['nevyrizene', 'Nevyřízené'], ['penize', 'Čeká na peníze'],
+  ['hotove', 'Hotové'], ['zrusene', 'Zrušené'], ['vse', 'Vše'],
+];
+const MONTHS = ['leden', 'únor', 'březen', 'duben', 'květen', 'červen', 'červenec', 'srpen', 'září', 'říjen', 'listopad', 'prosinec'];
+const MON = ['led', 'úno', 'bře', 'dub', 'kvě', 'čvn', 'čvc', 'srp', 'zář', 'říj', 'lis', 'pro'];
+const WD = ['neděle', 'pondělí', 'úterý', 'středa', 'čtvrtek', 'pátek', 'sobota'];
+const WD2 = ['Ne', 'Po', 'Út', 'St', 'Čt', 'Pá', 'So'];
+
+const I = {
+  note: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>', check: '<path d="M20 6 9 17l-5-5"/>', right: '<path d="m9 18 6-6-6-6"/>',
+  left: '<path d="m15 18-6-6 6-6"/>', back: '<path d="M19 12H5M12 19l-7-7 7-7"/>', search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>', nav: '<path d="m3 11 19-9-9 19-2-8-8-2z"/>',
+  trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
+};
+const icon = (n, s = 18) => `<svg aria-hidden="true" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${I[n]}</svg>`;
+
+/* ================= Pomocné funkce ================= */
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = (n) => String(n).padStart(2, '0');
+const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const today = () => ymd(new Date());
+const toDate = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
+const isTime = (s) => /^\d{2}:\d{2}$/.test(s || '');
+const fmtDate = (s) => (isDate(s) ? `${+s.slice(8)}. ${+s.slice(5, 7)}. ${s.slice(0, 4)}` : 'bez data');
+const fmtLong = (s) => { if (!isDate(s)) return 'Bez data'; const w = WD[toDate(s).getDay()]; return w[0].toUpperCase() + w.slice(1) + ' ' + fmtDate(s); };
+const fmtWhen = (iso) => (iso ? new Date(iso).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
+const num = (v) => { const n = Number(String(v ?? '').replace(/\s/g, '').replace(',', '.')); return Number.isFinite(n) ? n : 0; };
+const money = (n) => Math.round(num(n)).toLocaleString('cs-CZ') + ' Kč';
+const daysTo = (s) => Math.round((toDate(s) - toDate(today())) / 86400000);
+const initials = (n) => (n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
+const plural = (n, a, b, c) => `${n} ${n === 1 ? a : n >= 2 && n <= 4 ? b : c}`;
+const mapsDir = (q) => 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(q);
+const mapsEmbed = (q) => 'https://maps.google.com/maps?q=' + encodeURIComponent(q) + '&output=embed';
+const getPath = (o, p) => p.split('.').reduce((a, k) => (a == null ? undefined : a[k]), o);
+const setPath = (o, p, v) => { const ks = p.split('.'); let t = o; ks.slice(0, -1).forEach((k) => { t[k] = t[k] && typeof t[k] === 'object' ? t[k] : {}; t = t[k]; }); t[ks.at(-1)] = v; };
+const byDate = (a, b) => (a.date || '9999').localeCompare(b.date || '9999') || (a.start || '').localeCompare(b.start || '');
+const total = (e) => num(e.fee?.honorar) + num(e.fee?.cestovne);
+const paid = (e) => (e.status === 'zaplaceno' ? total(e) : e.fee?.zalohaPaid ? num(e.fee?.zaloha) : 0);
+const costsSum = (e) => (e.costs || []).reduce((a, c) => a + num(c.amount), 0);
+const needsEet = (e) => ONSITE.includes(e.fee?.method) && e.status === 'zaplaceno' && !e.fee?.eet;
+// Jiné akce ve stejný den (bez zrušených).
+const clashes = (date, selfId) => (isDate(date) ? S.events.filter((x) => x.id !== selfId && x.date === date && x.status !== 'zruseno') : []);
+const clashHtml = (list) => (list.length ? `<p class="warnbox">⚠ Ten den už je: ${list.map((x) => `<a href="#/akce/${x.id}">${esc((x.start ? x.start + ' ' : '') + x.title)}</a>${x.place ? ' (' + esc(x.place) + ')' : ''}`).join(', ')}</p>` : '');
+const tasksDone = (e) => (e.tasks || []).filter((t) => t.done).length;
+const isOpen = (e) => e.status !== 'zruseno' && e.status !== 'zaplaceno';
+const owesMoney = (e) => isDate(e.date) && e.date < today() && (e.status === 'potvrzeno' || e.status === 'ceka');
+const contactsText = (cs) => (cs || []).map((c) => [c.name, c.role, c.phone, c.email].filter(Boolean).join(', ')).join('; ');
+const scheduleText = (ss) => (ss || []).map((s) => `${s.time || ''} ${s.what || ''}${s.music ? ' (' + s.music + ')' : ''}`.trim()).join('; ');
+
+function disp(key, v) {
+  if (v === undefined || v === null || v === '') return '—';
+  if (key === 'status') return STATUS[v]?.label || v;
+  if (key === 'fee.method') return PAY[v] || v;
+  if (key === 'source') return SOURCES[v] || v;
+  if (key === 'date') return fmtDate(v);
+  if (MONEY_KEYS.includes(key)) return money(v);
+  return String(v);
+}
+
+let toastT;
+function toast(m) {
+  const t = document.getElementById('toast');
+  t.textContent = m;
+  t.classList.add('show');
+  clearTimeout(toastT);
+  toastT = setTimeout(() => t.classList.remove('show'), 4500);
+}
+
+/* ================= Firebase ================= */
+
+const fb = initializeApp(firebaseConfig);
+const auth = getAuth(fb);
+// Místní mezipaměť: aplikace se na mobilu otevře hned a funguje i bez signálu.
+const db = initializeFirestore(fb, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+const allowed = ALLOWED_EMAILS.map((e) => e.toLowerCase());
+
+const S = {
+  user: null, denied: '', loaded: false, events: [], settings: {},
+  month: null, selDay: today(), filter: 'nadchazejici', search: '',
+  mail: { text: '', target: '', busy: false, result: null, error: '' },
+};
+let unsubs = [];
+const $app = document.getElementById('app');
+const find = (id) => S.events.find((e) => e.id === id);
+const evRef = (id) => doc(db, 'events', id);
+const who = () => (S.user?.displayName || S.user?.email || '').split(' ')[0];
+const taskTemplate = () => (S.settings.tasks?.length ? S.settings.tasks : DEFAULT_TASKS);
+
+onAuthStateChanged(auth, async (u) => {
+  unsubs.forEach((f) => f());
+  unsubs = [];
+  if (u && !allowed.includes((u.email || '').toLowerCase())) {
+    S.denied = u.email || '';
+    await signOut(auth);
+    return;
+  }
+  S.user = u;
+  if (u) {
+    S.denied = '';
+    unsubs.push(onSnapshot(doc(db, 'settings', 'main'), (d) => { S.settings = d.exists() ? d.data() : {}; render(); }));
+    unsubs.push(onSnapshot(collection(db, 'events'), (snap) => {
+      S.events = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort(byDate);
+      S.loaded = true;
+      render();
+    }, (err) => toast('Data se nepodařilo načíst: ' + err.message)));
+  }
+  render(true);
+});
+
+/* ================= Směrování ================= */
+
+function route() {
+  const [path, qs] = location.hash.replace(/^#\/?/, '').split('?');
+  const p = path.split('/').filter(Boolean);
+  return { name: p[0] || 'prehled', id: p[1], sub: p[2], qs: new URLSearchParams(qs || '') };
+}
+const isForm = (r) => r.sub === 'upravit' || r.name === 'nova' || r.name === 'email' || r.name === 'nastaveni';
+
+let lastHash = null;
+function render(force = false) {
+  if (location.hash !== lastHash) { lastHash = location.hash; force = true; }
+  if (!S.user) { $app.innerHTML = viewLogin(); return; }
+  const r = route();
+  // Rozepsaný formulář se při změně dat nepřekresluje, aby se neztratil text.
+  if (!force && isForm(r) && S.loaded) return;
+  if (!force && document.activeElement?.id === 'hledat') { const l = document.getElementById('list'); if (l) l.innerHTML = listHtml(); return; }
+  let body;
+  if (r.name === 'akce' && r.id && r.sub === 'upravit') body = viewEdit(find(r.id), r);
+  else if (r.name === 'akce' && r.id) body = viewDetail(find(r.id));
+  else if (r.name === 'nova') body = viewEdit(null, r);
+  else if (r.name === 'akce') body = viewList();
+  else if (r.name === 'kalendar') body = viewCalendar();
+  else if (r.name === 'email') body = viewEmail(r);
+  else if (r.name === 'nastaveni') body = viewSettings();
+  else body = viewOverview();
+  const narrow = r.id || ['nova', 'email', 'nastaveni'].includes(r.name);
+  $app.innerHTML = layout(r) + `<main class="wrap ${narrow ? 'narrow' : ''}">${body}</main>`;
+}
+
+function layout(r) {
+  const tab = (n, l, extra = '') => `<a href="#/${n}" ${r.name === n ? 'aria-current="page"' : ''}>${l}${extra}</a>`;
+  const q = S.events.filter((e) => e.status === 'poptavka').length;
+  return `<header class="top"><div class="top-in">
+    <a class="brand" href="#/prehled"><span class="logo">${icon('note', 18)}</span>${esc(APP_NAME)}</a>
+    <nav class="tabs" aria-label="Hlavní navigace">
+      ${tab('prehled', 'Přehled', q ? `<span class="count"><span class="sr-only">poptávek: </span>${q}</span>` : '')}
+      ${tab('kalendar', 'Kalendář')}${tab('akce', 'Akce')}${tab('email', 'Vložit e-mail')}${tab('nastaveni', 'Nastavení')}
+    </nav>
+    <a class="btn btn-primary add" href="#/nova">${icon('plus')}<span>Nová akce</span></a>
+  </div></header>`;
+}
+
+function viewLogin() {
+  return `<div class="login"><div class="card">
+    <span class="logo">${icon('note', 18)}</span>
+    <h1>${esc(APP_NAME)}</h1>
+    <p class="muted small">Soukromá aplikace. Přihlaste se Google účtem, který má přístup.</p>
+    ${S.denied ? `<p class="small err">Účet ${esc(S.denied)} do aplikace nemá přístup.</p>` : ''}
+    <button class="btn btn-primary" data-a="login">Přihlásit přes Google</button>
+  </div></div>`;
+}
+
+/* ================= Karty a přehled ================= */
+
+function evCard(e) {
+  const st = STATUS[e.status] || STATUS.poptavka;
+  const z = e.status === 'zruseno';
+  let box = '<span class="m">bez data</span>';
+  if (isDate(e.date)) {
+    const d = toDate(e.date);
+    const y = d.getFullYear() !== new Date().getFullYear() ? ' ' + String(d.getFullYear()).slice(2) : '';
+    box = `<span class="wd">${WD2[d.getDay()]}</span><span class="d">${d.getDate()}</span><span class="m">${MON[d.getMonth()]}${y}</span>`;
+  }
+  const tl = (e.tasks || []).length;
+  const dn = tasksDone(e);
+  const moved = (e.dateHistory || []).length;
+  return `<a class="ev" href="#/akce/${e.id}">
+    <div class="datebox">${box}</div>
+    <div class="ev-body">
+      <span class="ev-title ${z ? 'strike' : ''}">${esc(e.title || 'Bez názvu')}</span>
+      <span class="ev-meta">${esc([e.start, e.place].filter(Boolean).join(' · ') || 'čas a místo chybí')}${moved ? ' · termín změněn' : ''}</span>
+      <span class="tags"><span class="badge ${st.cls}">${st.label}</span>
+        ${tl && !z ? `<span class="progress ${dn === tl ? 'done' : ''}">${dn}/${tl} vyřízeno</span>` : ''}
+        ${total(e) ? `<span class="progress">${money(total(e))}</span>` : ''}
+        ${clashes(e.date, e.id).length && e.status !== 'zruseno' ? '<span class="badge s-zruseno">⚠ kolize termínu</span>' : ''}
+        ${needsEet(e) ? '<span class="badge s-poptavka">EET!</span>' : ''}</span>
+    </div>
+    <span class="chev">${icon('right')}</span>
+  </a>`;
+}
+
+function section(title, list, empty, link) {
+  return `<section class="card">
+    <div class="section-h"><h2>${title}</h2>${link || ''}</div>
+    ${list.length ? `<div class="ev-list">${list.map(evCard).join('')}</div>` : `<p class="empty">${empty}</p>`}
+  </section>`;
+}
+
+function viewOverview() {
+  if (!S.loaded) return '<p class="loading">Načítám akce…</p>';
+  const t = today();
+  const y = t.slice(0, 4);
+  const upcoming = S.events.filter((e) => isDate(e.date) && e.date >= t && ['potvrzeno', 'ceka', 'zaplaceno'].includes(e.status));
+  const inquiries = S.events.filter((e) => e.status === 'poptavka');
+  const owes = S.events.filter(owesMoney);
+  const thisYear = S.events.filter((e) => (e.date || '').startsWith(y) && e.status !== 'zruseno');
+  const earned = thisYear.reduce((s, e) => s + paid(e), 0);
+  const expected = thisYear.filter((e) => e.status !== 'poptavka').reduce((s, e) => s + total(e) - paid(e), 0);
+  const in30 = upcoming.filter((e) => daysTo(e.date) <= 30).length;
+  return `
+  <div class="stats">
+    <div class="stat"><span class="tiny">Akce do 30 dní</span><b>${in30}</b></div>
+    <div class="stat"><span class="tiny">Poptávky k vyřízení</span><b>${inquiries.length}</b></div>
+    <div class="stat"><span class="tiny">Přijato ${y}</span><b>${money(earned)}</b></div>
+    <div class="stat"><span class="tiny">Ještě přijde ${y}</span><b>${money(expected)}</b></div>
+  </div>
+  <div class="cols">
+    <div class="stack" style="gap:16px">
+      ${section('Co nás čeká', upcoming.slice(0, 10), 'Žádná potvrzená akce v plánu.', '<a class="small" href="#/kalendar">Kalendář</a>')}
+    </div>
+    <div class="stack" style="gap:16px">
+      ${section('Poptávky k vyřízení', inquiries, 'Žádné nevyřízené poptávky.', '<a class="small" href="#/email">Vložit e-mail</a>')}
+      ${section('Po akci – čeká na peníze', owes, 'Všechno proběhlé je zaplacené.')}
+    </div>
+  </div>`;
+}
+
+/* ================= Seznam ================= */
+
+function filtered() {
+  const t = today();
+  const q = S.search.trim().toLowerCase();
+  let l = S.events;
+  const f = {
+    nadchazejici: (e) => (!e.date || e.date >= t) && e.status !== 'zruseno',
+    poptavky: (e) => e.status === 'poptavka',
+    nevyrizene: (e) => isOpen(e) && (e.tasks || []).some((x) => !x.done),
+    penize: owesMoney,
+    hotove: (e) => e.status === 'zaplaceno',
+    zrusene: (e) => e.status === 'zruseno',
+  }[S.filter];
+  if (f) l = l.filter(f);
+  if (['hotove', 'zrusene', 'vse'].includes(S.filter)) l = l.slice().reverse();
+  if (q) l = l.filter((e) => [e.title, e.place, e.address, contactsText(e.contacts)].join(' ').toLowerCase().includes(q));
+  return l;
+}
+const listHtml = () => (!S.loaded ? '<p class="loading">Načítám…</p>'
+  : filtered().map(evCard).join('') || `<p class="empty">${S.search ? 'Nic nenalezeno.' : 'V tomto filtru nic není.'}</p>`);
+
+function viewList() {
+  return `<div class="search">${icon('search')}<label class="sr-only" for="hledat">Hledat</label>
+    <input id="hledat" type="search" value="${esc(S.search)}" placeholder="Hledat akci, klienta, místo…" autocomplete="off"></div>
+  <div class="filters" role="group" aria-label="Filtr akcí">
+    ${FILTERS.map(([k, l]) => `<button class="filter" data-a="filter" data-v="${k}" aria-pressed="${S.filter === k}">${l}</button>`).join('')}
+  </div>
+  <section class="ev-list" id="list" aria-label="Seznam akcí">${listHtml()}</section>`;
+}
+
+/* ================= Kalendář ================= */
+
+function viewCalendar() {
+  const t = today();
+  const n = new Date();
+  const m = S.month || { y: n.getFullYear(), m: n.getMonth() };
+  const lead = (new Date(m.y, m.m, 1).getDay() + 6) % 7;
+  const days = new Date(m.y, m.m + 1, 0).getDate();
+  const by = {};
+  S.events.forEach((e) => { if (isDate(e.date)) (by[e.date] = by[e.date] || []).push(e); });
+  let cells = '<span class="day blank" aria-hidden="true"></span>'.repeat(lead);
+  for (let d = 1; d <= days; d++) {
+    const ds = `${m.y}-${pad(m.m + 1)}-${pad(d)}`;
+    const ev = by[ds] || [];
+    const cls = ['day', ds === t ? 'today' : '', ds === S.selDay ? 'sel' : ''].join(' ');
+    cells += `<button class="${cls}" data-a="day" data-v="${ds}" aria-pressed="${ds === S.selDay}"
+      aria-label="${d}. ${m.m + 1}.${ev.length ? ', akcí: ' + ev.length : ''}">
+      <span class="num">${d}</span><span class="dots">${'<span class="dot"></span>'.repeat(Math.min(ev.length, 3))}</span>
+      <span class="chips">${ev.slice(0, 3).map((e) => `<span class="chip ${(STATUS[e.status] || STATUS.poptavka).cls} ${e.status === 'zruseno' ? 'strike' : ''}">${esc((e.start ? e.start + ' ' : '') + e.title)}</span>`).join('')}</span>
+    </button>`;
+  }
+  cells += '<span class="day blank" aria-hidden="true"></span>'.repeat((7 - ((lead + days) % 7)) % 7);
+  const sel = by[S.selDay] || [];
+  return `<section class="card" aria-label="Kalendář">
+    <div class="cal-head">
+      <button class="btn btn-icon" data-a="month" data-v="-1" aria-label="Předchozí měsíc">${icon('left')}</button>
+      <h1>${MONTHS[m.m]} ${m.y}</h1>
+      <div class="btn-row tight"><button class="btn" data-a="month" data-v="0">Dnes</button>
+      <button class="btn btn-icon" data-a="month" data-v="1" aria-label="Další měsíc">${icon('right')}</button></div>
+    </div>
+    <div class="weekdays" aria-hidden="true"><span>Po</span><span>Út</span><span>St</span><span>Čt</span><span>Pá</span><span>So</span><span>Ne</span></div>
+    <div class="month">${cells}</div>
+  </section>
+  <section class="card"><div class="section-h"><h2>${esc(fmtLong(S.selDay))}</h2></div>
+    ${sel.length ? `<div class="ev-list">${sel.map(evCard).join('')}</div>`
+      : `<p class="empty">Volno. <a href="#/nova?date=${S.selDay}">Přidat akci na tento den</a></p>`}
+  </section>`;
+}
+
+/* ================= Detail ================= */
+
+function viewDetail(e) {
+  if (!e) return S.loaded ? '<p class="empty">Akce nenalezena. <a href="#/akce">Zpět</a></p>' : '<p class="loading">Načítám…</p>';
+  const st = STATUS[e.status] || STATUS.poptavka;
+  const addr = [e.place, e.address].filter(Boolean).join(', ');
+  const cs = e.contacts || [];
+  const phone = cs.find((c) => c.phone)?.phone;
+  const mail = cs.find((c) => c.email)?.email;
+  const left = isDate(e.date) ? daysTo(e.date) : null;
+  const soon = left === 0 ? 'Dnes' : left === 1 ? 'Zítra' : left > 1 && left <= 14 ? `Za ${left} dní` : '';
+  const fee = e.fee || {};
+  const tot = total(e);
+  const kv = (l, v) => (v ? `<div class="kv"><span>${l}</span><span>${esc(v)}</span></div>` : '');
+  const info = INFO.filter(([k]) => e.info?.[k]);
+  const tasks = e.tasks || [];
+  const hist = (e.history || []).slice().sort((a, b) => (b.at || '').localeCompare(a.at || ''));
+  const mails = (e.emails || []).slice().sort((a, b) => (b.at || '').localeCompare(a.at || ''));
+  return `
+  <div class="row"><a class="btn btn-icon" href="#/akce" aria-label="Zpět">${icon('back')}</a>
+    <div class="btn-row tight"><a class="btn" href="#/email?akce=${e.id}">${icon('mail')} Vložit e-mail</a>
+    <a class="btn" href="#/akce/${e.id}/upravit">Upravit</a></div></div>
+
+  <section class="card hero">
+    <div class="tags"><span class="badge b-out">${esc(e.type || 'Akce')}</span><span class="badge ${st.cls}">${st.label}</span>
+      ${fee.zalohaPaid ? '<span class="badge s-zaplaceno">✓ Záloha</span>' : ''}
+      ${e.source ? `<span class="badge b-out">${esc(SOURCES[e.source] || e.source)}</span>` : ''}</div>
+    ${e.status !== 'zruseno' ? clashHtml(clashes(e.date, e.id)) : ''}
+    <h1 class="${e.status === 'zruseno' ? 'strike' : ''}">${esc(e.title || 'Bez názvu')}</h1>
+    <div class="stack" style="gap:4px">
+      <span class="when">${esc(fmtLong(e.date))}${e.start ? ' · ' + esc(e.start) + (e.end ? '–' + esc(e.end) : '') : ''}</span>
+      ${(e.dateHistory || []).map((h) => `<span class="oldterm"><s>${esc(fmtDate(h.date))}${h.start ? ' ' + esc(h.start) : ''}</s> · ${esc(h.reason || 'bez udání důvodu')} <span class="tiny">(${esc(fmtWhen(h.at))})</span></span>`).join('')}
+      ${e.place ? `<span class="small muted">${esc(e.place)}</span>` : ''}
+    </div>
+    ${soon && e.status !== 'zruseno' ? `<p class="small" style="color:var(--accent);font-weight:700">${soon}${e.departure ? ' · odjezd v ' + esc(e.departure) : ''}</p>` : ''}
+    <div class="field"><label class="lbl" for="stav">Stav</label>
+      <select id="stav" class="in" data-c="status">${Object.entries(STATUS).map(([k, s]) => `<option value="${k}" ${k === e.status ? 'selected' : ''}>${s.label}</option>`).join('')}</select></div>
+  </section>
+
+  <div class="quick">
+    ${phone ? `<a class="only-phone" href="tel:${esc(phone.replace(/\s/g, ''))}">${icon('phone', 20)}Zavolat</a>` : ''}
+    ${mail ? `<a href="mailto:${esc(mail)}">${icon('mail', 20)}E-mail</a>` : ''}
+    ${addr ? `<a href="${mapsDir(addr)}" target="_blank" rel="noopener">${icon('nav', 20)}Navigovat</a>` : ''}
+  </div>
+
+  <section class="card"><div class="row"><h2>Co je potřeba vyřídit</h2>${tasks.length ? `<span class="tiny">${tasksDone(e)} z ${tasks.length}</span>` : ''}</div>
+    ${tasks.length ? tasks.map((t, i) => `<button class="task" data-a="task" data-v="${i}" aria-pressed="${!!t.done}"><span class="box">${icon('check', 14)}</span><span>${esc(t.label)}</span></button>`).join('')
+      : '<button class="btn" data-a="add-tasks">Přidat úkoly ze šablony</button>'}
+  </section>
+
+  <section class="card" id="sec-misto"><h2>Místo</h2>
+    ${addr ? `<iframe class="map" title="Mapa" loading="lazy" referrerpolicy="no-referrer-when-downgrade" src="${mapsEmbed(addr)}"></iframe>` : '<p class="small muted">Adresa chybí.</p>'}
+    ${kv('Adresa', e.address)}${kv('Kde přesně hraje', e.spot)}${kv('Parkování a vykládka', e.parking)}${kv('Plán B při dešti', e.planB)}
+  </section>
+
+  <section class="card"><h2>Kontakty</h2>
+    ${cs.length ? cs.map((c) => `<div class="row" style="flex-wrap:nowrap">
+      <span class="logo" style="background:var(--surface-2);color:var(--ink);border-radius:50%">${esc(initials(c.name))}</span>
+      <div style="flex:1;min-width:0"><strong>${esc(c.name || 'Bez jména')}</strong><br><span class="tiny">${esc([c.role, c.phone, c.email].filter(Boolean).join(' · '))}</span></div>
+      ${c.phone ? `<a class="btn btn-icon only-phone" href="tel:${esc(c.phone.replace(/\s/g, ''))}" aria-label="Zavolat ${esc(c.name)}">${icon('phone')}</a>` : ''}
+    </div>`).join('') : '<p class="small muted">Bez kontaktů.</p>'}
+  </section>
+
+  <section class="card"><h2>Harmonogram</h2>
+    ${(e.schedule || []).length ? `<div class="stack">${e.schedule.map((s) => `<div class="row" style="flex-wrap:nowrap;align-items:flex-start;border-top:1px solid var(--line);padding-top:8px">
+      <strong style="width:52px;flex-shrink:0;color:var(--accent)">${esc(s.time)}</strong>
+      <div style="flex:1"><strong class="small">${esc(s.what)}</strong>${s.music ? `<br><span class="tiny">${esc(s.music)}</span>` : ''}</div></div>`).join('')}</div>`
+      : '<p class="small muted">Zatím chybí.</p>'}
+  </section>
+
+  ${info.length ? `<section class="card"><h2>Co je potřeba vědět</h2><div class="grid2">${info.map(([k, l]) => kv(l, e.info[k])).join('')}</div></section>` : ''}
+
+  <section class="card"><h2>Peníze</h2>
+    <div class="money"><span>Honorář</span><span>${money(fee.honorar)}</span></div>
+    <div class="money"><span>Cestovné</span><span>${money(fee.cestovne)}</span></div>
+    <div class="money total"><span>Celkem</span><span>${money(tot)}</span></div>
+    ${num(fee.zaloha) ? `<label class="check"><input type="checkbox" data-c="zaloha" ${fee.zalohaPaid ? 'checked' : ''}> Záloha ${money(fee.zaloha)} přijata</label>` : ''}
+    <div class="money"><span>Zbývá přijmout</span><strong>${money(tot - paid(e))}</strong></div>
+    ${(e.costs || []).length ? `<h3 class="small" style="margin-top:6px">Výdaje</h3>${e.costs.map((c) => `<div class="money"><span>${esc(c.label)}</span><span>−${money(c.amount)}</span></div>`).join('')}
+      <div class="money total"><span>Čistě zbude</span><span>${money(tot - costsSum(e))}</span></div>` : ''}
+    <span class="tiny">Způsob platby: ${esc(PAY[fee.method] || '—')}${fee.invoice ? ' · faktura ' + esc(fee.invoice) : ''}${fee.paidAt ? ' · zaplaceno ' + esc(fmtDate(fee.paidAt)) : ''}</span>
+    ${ONSITE.includes(fee.method) ? `<label class="check"><input type="checkbox" data-c="eet" ${fee.eet ? 'checked' : ''}> Zaevidováno v EET</label>
+      <span class="tiny">Platba na místě se od 1. 1. 2027 eviduje v EET (pokud nemáte režim EET OFF).</span>` : ''}
+    ${e.status !== 'zaplaceno' && e.status !== 'zruseno' && tot ? '<button class="btn" data-a="paid">Označit jako zaplaceno</button>' : ''}
+  </section>
+
+  <section class="card"><h2>Dokumenty</h2>
+    ${(e.docs || []).map((d, i) => `<div class="row" style="flex-wrap:nowrap;border-top:1px solid var(--line);padding-top:8px">
+      <a href="${esc(d.url)}" target="_blank" rel="noopener" style="flex:1;min-width:0;overflow-wrap:anywhere;font-weight:700">${esc(d.name)}</a>
+      <button class="btn btn-icon btn-danger" data-a="doc-del" data-v="${i}" aria-label="Odebrat ${esc(d.name)}">${icon('trash', 16)}</button></div>`).join('')}
+    <div class="grid2"><div class="field"><label class="lbl" for="doc-name">Název</label><input class="in" id="doc-name" placeholder="Smlouva, noty…"></div>
+      <div class="field"><label class="lbl" for="doc-url">Odkaz (Google Disk apod.)</label><input class="in" id="doc-url" type="url" placeholder="https://drive.google.com/…"></div></div>
+    <button class="btn" data-a="doc-add">Přidat dokument</button>
+    <span class="tiny">Soubor nahrajte na Google Disk, zvolte Sdílet → Kopírovat odkaz a vložte ho sem.</span>
+  </section>
+
+  <section class="card"><div class="row"><h2>E-maily</h2><span class="tiny">${mails.length || ''}</span></div>
+    ${mails.length ? mails.map((m) => `<details class="mail"><summary>${esc(m.summary || 'E-mail')}<span class="tiny">vloženo ${esc(fmtWhen(m.at))}${m.by ? ' · ' + esc(m.by) : ''}</span></summary><pre>${esc(m.text)}</pre></details>`).join('')
+      : '<p class="small muted">Zatím žádné. Vložte konverzaci přes „Vložit e-mail“.</p>'}
+  </section>
+
+  <section class="card"><h2>Historie změn</h2>
+    ${hist.length ? `<ol class="hist">${hist.map((h) => `<li>
+      <span class="tiny">${esc(fmtWhen(h.at))} · ${esc(h.by || '')} · ${esc(h.source || '')}</span>
+      ${h.summary ? `<p class="small" style="font-weight:700;margin:2px 0">${esc(h.summary)}</p>` : ''}
+      ${(h.changes || []).map((c) => `<div class="ch">${esc(c.label)}: ${c.from && c.from !== '—' ? `<s>${esc(c.from)}</s> → ` : ''}${esc(c.to)}</div>`).join('')}
+    </li>`).join('')}</ol>` : '<p class="small muted">Zatím beze změn.</p>'}
+  </section>
+
+  <section class="card"><label class="lbl" for="notes" style="font-size:17px;color:var(--ink);font-weight:800">Poznámky</label>
+    <textarea id="notes" class="in" rows="4">${esc(e.notes)}</textarea><span class="tiny">Uloží se, když kliknete jinam.</span></section>`;
+}
+
+/* ================= Úprava / nová ================= */
+
+const inp = (name, label, v, type = 'text', extra = '') =>
+  `<div class="field"><label class="lbl" for="f-${name}">${label}</label><input class="in" id="f-${name}" name="${name}" type="${type}" value="${esc(v)}" ${extra}></div>`;
+const sel = (name, label, opts, v) =>
+  `<div class="field"><label class="lbl" for="f-${name}">${label}</label><select class="in" id="f-${name}" name="${name}">
+  ${opts.map(([k, l]) => `<option value="${esc(k)}" ${k === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`;
+let seq = 0;
+const contactRow = (c = {}) => { const i = ++seq; return `<div class="rowbox contact">
+  ${['name:Jméno', 'role:Role (nevěsta, koordinátorka…)', 'phone:Telefon', 'email:E-mail'].map((x) => { const [k, l] = x.split(':'); return `<div class="field"><label class="lbl" for="c${k}${i}">${l}</label><input class="in" id="c${k}${i}" data-k="${k}" value="${esc(c[k])}"></div>`; }).join('')}
+  <button type="button" class="btn btn-ghost del" data-a="del-row">Odebrat</button></div>`; };
+const planRow = (s = {}) => { const i = ++seq; return `<div class="rowbox plan">
+  <div class="field"><label class="lbl" for="pt${i}">Čas</label><input class="in" id="pt${i}" data-k="time" type="time" value="${esc(s.time)}"></div>
+  <div class="field"><label class="lbl" for="pw${i}">Co se děje</label><input class="in" id="pw${i}" data-k="what" value="${esc(s.what)}"></div>
+  <div class="field" style="grid-column:1/-1"><label class="lbl" for="pm${i}">Hudba</label><input class="in" id="pm${i}" data-k="music" value="${esc(s.music)}"></div>
+  <button type="button" class="btn btn-ghost del" data-a="del-row">Odebrat</button></div>`; };
+
+const costRow = (c = {}) => { const i = ++seq; return `<div class="rowbox cost">
+  <div class="field"><label class="lbl" for="cl${i}">Za co / komu</label><input class="in" id="cl${i}" data-k="label" value="${esc(c.label)}" placeholder="Violoncello – Jana"></div>
+  <div class="field"><label class="lbl" for="ca${i}">Částka (Kč)</label><input class="in" id="ca${i}" data-k="amount" inputmode="decimal" value="${esc(c.amount)}"></div>
+  <button type="button" class="btn btn-ghost del" data-a="del-row">Odebrat</button></div>`; };
+
+function viewEdit(e, r) {
+  const isNew = r.name === 'nova';
+  if (!isNew && !e) return S.loaded ? '<p class="empty">Akce nenalezena.</p>' : '<p class="loading">Načítám…</p>';
+  const d = e || { status: 'poptavka', type: 'Svatba', date: r.qs.get('date') || '', contacts: [{}], schedule: [], info: {}, fee: { method: 'faktura' } };
+  const fee = d.fee || {};
+  return `<div class="row"><a class="btn btn-icon" href="${isNew ? '#/prehled' : '#/akce/' + e.id}" aria-label="Zpět">${icon('back')}</a>
+    <h1 style="font-size:18px">${isNew ? 'Nová akce' : 'Upravit akci'}</h1><span style="width:44px"></span></div>
+  <form id="edit" class="stack" style="gap:16px" data-id="${isNew ? '' : e.id}">
+    <section class="card"><h2>Základ</h2>
+      ${inp('title', 'Název', d.title, 'text', 'required placeholder="Svatba – Petra & Jakub"')}
+      <div class="grid2">
+        ${sel('type', 'Typ', TYPES.map((t) => [t, t]), d.type)}
+        ${sel('status', 'Stav', Object.entries(STATUS).map(([k, s]) => [k, s.label]), d.status)}
+        ${inp('date', 'Datum', d.date, 'date')}${inp('departure', 'Odjezd z domova', d.departure, 'time')}
+        ${inp('start', 'Začátek', d.start, 'time')}${inp('end', 'Konec', d.end, 'time')}
+        ${sel('source', 'Odkud přišla', [['', '—'], ...Object.entries(SOURCES)], d.source || '')}
+      </div>
+      <div id="clash">${clashHtml(clashes(d.date, e?.id))}</div>
+      ${isNew ? '' : `<div class="reason" id="reason" hidden>
+        <div class="field"><label class="lbl" for="f-reason">Proč se mění termín? (původní termín zůstane přeškrtnutý v historii)</label>
+        <input class="in" id="f-reason" name="reason" placeholder="např. klient přesunul obřad kvůli matrice"></div></div>`}
+    </section>
+    <section class="card"><h2>Místo</h2>
+      ${inp('place', 'Název místa', d.place)}${inp('address', 'Adresa', d.address)}${inp('spot', 'Kde přesně hraje', d.spot)}
+      ${inp('parking', 'Parkování a vykládka', d.parking)}${inp('planB', 'Plán B při dešti', d.planB)}
+    </section>
+    <section class="card"><h2>Kontakty</h2><div class="stack" id="rows-contact">${(d.contacts?.length ? d.contacts : [{}]).map(contactRow).join('')}</div>
+      <button type="button" class="btn" data-a="add-row" data-v="contact">${icon('plus')} Přidat kontakt</button></section>
+    <section class="card"><h2>Harmonogram</h2><div class="stack" id="rows-plan">${(d.schedule || []).map(planRow).join('')}</div>
+      <button type="button" class="btn" data-a="add-row" data-v="plan">${icon('plus')} Přidat řádek</button></section>
+    <section class="card"><h2>Co je potřeba vědět</h2><div class="grid2">${INFO.map(([k, l]) => inp('info.' + k, l, d.info?.[k])).join('')}</div></section>
+    <section class="card"><h2>Peníze</h2><div class="grid2">
+      ${inp('fee.honorar', 'Honorář (Kč)', fee.honorar, 'text', 'inputmode="decimal"')}${inp('fee.cestovne', 'Cestovné (Kč)', fee.cestovne, 'text', 'inputmode="decimal"')}
+      ${inp('fee.zaloha', 'Záloha (Kč)', fee.zaloha, 'text', 'inputmode="decimal"')}${sel('fee.method', 'Způsob platby', Object.entries(PAY), fee.method || 'faktura')}
+    </div>${inp('fee.invoice', 'Číslo faktury', fee.invoice)}
+      <h3 class="small">Výdaje k akci (cestovné, ubytování, honoráře dalších muzikantů…)</h3>
+      <div class="stack" id="rows-cost">${(d.costs || []).map(costRow).join('')}</div>
+      <button type="button" class="btn" data-a="add-row" data-v="cost">${icon('plus')} Přidat výdaj</button></section>
+    <section class="card"><label class="lbl" for="f-notes" style="font-size:17px;color:var(--ink);font-weight:800">Poznámky</label>
+      <textarea class="in" id="f-notes" name="notes">${esc(d.notes)}</textarea></section>
+    <div class="btn-row"><button type="submit" class="btn btn-primary">${isNew ? 'Vytvořit akci' : 'Uložit změny'}</button>
+      <a class="btn" href="${isNew ? '#/prehled' : '#/akce/' + e.id}">Zrušit</a></div>
+    ${isNew ? '' : `<button type="button" class="btn btn-danger" data-a="delete">${icon('trash')} Smazat akci</button>
+      <span class="tiny">Když se akce jen nekoná, dejte raději stav Zrušeno. Zůstane v historii.</span>`}
+  </form>`;
+}
+
+function readForm(f) {
+  const fd = new FormData(f);
+  const g = (k) => String(fd.get(k) ?? '').trim();
+  const o = { fee: {}, info: {} };
+  FIELDS.forEach(([k]) => setPath(o, k, MONEY_KEYS.includes(k) ? (g(k) === '' ? '' : num(g(k))) : g(k)));
+  o.title = o.title || 'Akce';
+  o.notes = g('notes');
+  const rv = (row) => Object.fromEntries([...row.querySelectorAll('[data-k]')].map((x) => [x.dataset.k, x.value.trim()]));
+  o.contacts = [...f.querySelectorAll('.contact')].map(rv).filter((c) => c.name || c.phone || c.email);
+  o.costs = [...f.querySelectorAll('.cost')].map(rv).filter((c) => c.label || c.amount).map((c) => ({ label: c.label, amount: num(c.amount) }));
+  o.schedule = [...f.querySelectorAll('.plan')].map(rv).filter((s) => s.time || s.what).sort((a, b) => a.time.localeCompare(b.time));
+  return { data: o, reason: g('reason') };
+}
+
+function diffEvents(a, b) {
+  const ch = [];
+  FIELDS.forEach(([k, l]) => {
+    const x = getPath(a, k) ?? '';
+    const y = getPath(b, k) ?? '';
+    if (String(x) !== String(y)) ch.push({ label: l, from: disp(k, x), to: disp(k, y) });
+  });
+  if (contactsText(a.contacts) !== contactsText(b.contacts)) ch.push({ label: 'Kontakty', from: contactsText(a.contacts) || '—', to: contactsText(b.contacts) || '—' });
+  if (scheduleText(a.schedule) !== scheduleText(b.schedule)) ch.push({ label: 'Harmonogram', from: scheduleText(a.schedule) || '—', to: scheduleText(b.schedule) || '—' });
+  const ct = (cs) => (cs || []).map((c) => `${c.label} ${money(c.amount)}`).join('; ');
+  if (ct(a.costs) !== ct(b.costs)) ch.push({ label: 'Výdaje', from: ct(a.costs) || '—', to: ct(b.costs) || '—' });
+  if ((a.notes || '') !== (b.notes || '')) ch.push({ label: 'Poznámky', from: '', to: 'upraveny' });
+  return ch;
+}
+
+const histEntry = (source, changes, summary = '') => ({ at: new Date().toISOString(), by: who(), source, summary, changes });
+
+async function saveEdit(f) {
+  const { data, reason } = readForm(f);
+  const id = f.dataset.id;
+  const old = id ? find(id) : null;
+  const btn = f.querySelector('[type=submit]');
+  if (old) {
+    const dateMoved = !!old.date && (old.date !== data.date || (!!old.start && old.start !== data.start));
+    if (dateMoved && !reason) { toast('Napište, proč se mění termín.'); document.getElementById('f-reason')?.focus(); return; }
+    const changes = diffEvents(old, data);
+    if (!changes.length) { location.hash = '#/akce/' + id; return; }
+    btn.disabled = true;
+    const upd = { ...data, updatedAt: serverTimestamp(), history: arrayUnion(histEntry('ručně', changes, dateMoved ? 'Změna termínu: ' + reason : '')) };
+    if (dateMoved) upd.dateHistory = arrayUnion({ date: old.date, start: old.start || '', reason, at: new Date().toISOString() });
+    ['zalohaPaid', 'eet', 'paidAt'].forEach((k) => { if (old.fee?.[k]) upd.fee[k] = old.fee[k]; });
+    await updateDoc(evRef(id), upd);
+    toast('Uloženo');
+    location.hash = '#/akce/' + id;
+  } else {
+    btn.disabled = true;
+    const ref = await addDoc(collection(db, 'events'), {
+      ...data, tasks: taskTemplate().map((label) => ({ label, done: false })), emails: [], dateHistory: [],
+      history: [histEntry('ručně', [], 'Akce založena')], createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    });
+    toast('Akce vytvořena');
+    location.hash = '#/akce/' + ref.id;
+  }
+}
+
+/* ================= Vložit e-mail (Claude) ================= */
+
+function viewEmail(r) {
+  const M = S.mail;
+  const pre = r.qs.get('akce');
+  if (pre && !M.target && !M.text) M.target = pre;
+  const opts = S.events.filter((e) => e.status !== 'zruseno')
+    .map((e) => `<option value="${e.id}" ${M.target === e.id ? 'selected' : ''}>${esc(fmtDate(e.date) + ' – ' + e.title)}</option>`).join('');
+  return `<section class="card">
+    <h2>Vložit e-mail</h2>
+    <p class="small muted">Zkopírujte celou konverzaci s klientem (i s odpověďmi) a vložte ji sem. Claude z ní založí novou akci, nebo navrhne úpravy existující. Nic se neuloží, dokud změny nepotvrdíte.</p>
+    <div class="field"><label class="lbl" for="mail-text">Text e-mailu</label>
+      <textarea id="mail-text" class="in big" placeholder="Vložte e-mail…">${esc(M.text)}</textarea></div>
+    <div class="field"><label class="lbl" for="mail-target">Ke které akci patří?</label>
+      <select id="mail-target" class="in"><option value="">Poznat automaticky</option>${opts}</select></div>
+    <button class="btn btn-primary" data-a="process" ${M.busy ? 'disabled' : ''}>${M.busy ? 'Claude čte e-mail…' : 'Zpracovat'}</button>
+    ${M.error ? `<p class="small err">${esc(M.error)}</p>` : ''}
+  </section>
+  ${M.result ? proposalHtml() : ''}`;
+}
+
+const SYSTEM = `Jsi asistent manažera houslistky (svatby, firemní akce, koncerty, oslavy). Dostaneš zkopírovanou e-mailovou konverzaci a seznam existujících akcí.
+Rozhodni:
+- "nova": e-mail je poptávka nebo domluva akce, která v seznamu není,
+- "uprava": e-mail se týká existující akce (shoda klienta, data, místa nebo pokračování konverzace),
+- "neni_akce": nesouvisí s hraním.
+Odpověz POUZE platným JSON bez markdownu:
+{
+ "rozhodnuti": "nova" | "uprava" | "neni_akce",
+ "eventId": "id existující akce nebo null",
+ "duvod": "jedna věta proč",
+ "shrnuti": "1–2 věty, co se v e-mailu domluvilo (pro historii změn)",
+ "pole": { klíče jen pro údaje, které e-mail uvádí nebo mění (u nové akce "source": ${Object.keys(SOURCES).join('|')}, výchozí email):
+   "title","type"(${TYPES.join('|')}),"status"(poptavka|potvrzeno|ceka|zaplaceno|zruseno),
+   "date"(YYYY-MM-DD),"start","end","departure"(HH:MM),"place","address","spot","parking","planB",
+   "fee.honorar","fee.cestovne","fee.zaloha"(čísla v Kč),"fee.method"(faktura|prevod|hotove|qr),"fee.invoice",
+   ${INFO.map(([k]) => `"info.${k}"`).join(',')} },
+ "kontakty": [ { "name","role","phone","email" } ] jen nové nebo změněné osoby,
+ "harmonogram": [ { "time":"HH:MM","what","music" } ] celý aktuální harmonogram, pokud ho e-mail obsahuje, jinak null,
+ "poznamka": "důležitá přání a domluvy, které nepatří do polí, nebo null",
+ "zmenaTerminu": { "duvod": "proč se termín mění" } nebo null,
+ "ukolySplnene": ["názvy úkolů ze seznamu úkolů akce, které e-mail potvrzuje jako hotové"]
+}
+U "uprava" uveď v "pole" jen to, co se oproti aktuálním údajům akce mění. Nic si nevymýšlej. Rok doplň podle kontextu, dnes je ${today()}.
+Stav: poptávka bez potvrzení = poptavka, potvrzený termín = potvrzeno, zrušení akce klientem = zruseno.`;
+
+async function processMail() {
+  const M = S.mail;
+  M.text = document.getElementById('mail-text').value.trim();
+  M.target = document.getElementById('mail-target').value;
+  if (M.text.length < 20) { toast('Vložte celý text e-mailu.'); return; }
+  const sec = await getDoc(doc(db, 'secret', 'anthropic'));
+  const key = sec.exists() ? sec.data().key : '';
+  if (!key) { toast('Nejdřív vložte API klíč v Nastavení.'); location.hash = '#/nastaveni'; return; }
+  M.busy = true; M.error = ''; M.result = null; render(true);
+  const list = S.events.slice(-200).map((e) => `${e.id} | ${e.date || '?'} | ${e.title} | ${e.place || ''} | ${STATUS[e.status]?.label || ''} | ${contactsText(e.contacts)}`).join('\n');
+  const target = M.target ? find(M.target) : null;
+  const strip = (e) => { const { history, emails, dateHistory, createdAt, updatedAt, ...rest } = e; return rest; };
+  let user = `EXISTUJÍCÍ AKCE (id | datum | název | místo | stav | kontakty):\n${list || '(žádné)'}\n\n`;
+  if (target) user += `UŽIVATEL URČIL, ŽE E-MAIL PATŘÍ K AKCI ${target.id}. Aktuální údaje:\n${JSON.stringify(strip(target))}\nVrať "uprava" s eventId "${target.id}" (nebo "neni_akce").\n\n`;
+  user += `E-MAIL:\n${M.text.slice(0, 30000)}`;
+  try {
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+      body: JSON.stringify({ model: S.settings.model || MODELS[0][0], max_tokens: 3000, system: SYSTEM, messages: [{ role: 'user', content: user }] }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error?.message || 'Chyba ' + res.status);
+    const txt = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
+    const json = JSON.parse(txt.slice(txt.indexOf('{'), txt.lastIndexOf('}') + 1));
+    M.result = json;
+  } catch (err) {
+    M.error = 'Zpracování se nepovedlo: ' + err.message;
+  }
+  M.busy = false;
+  render(true);
+}
+
+// Z odpovědi Claude sestaví řádky změn, které uživatel potvrdí.
+function buildRows(base, R) {
+  const rows = [];
+  const pole = R.pole || {};
+  FIELDS.forEach(([k, l]) => {
+    if (!(k in pole) || pole[k] === null || pole[k] === '') return;
+    let v = pole[k];
+    if (k === 'date' && !isDate(v)) return;
+    if (['start', 'end', 'departure'].includes(k) && !isTime(v)) return;
+    if (k === 'status' && !STATUS[v]) return;
+    if (k === 'fee.method' && !PAY[v]) return;
+    if (MONEY_KEYS.includes(k)) v = num(v);
+    const old = getPath(base, k) ?? '';
+    if (String(old) === String(v)) return;
+    rows.push({ kind: 'field', key: k, label: l, from: disp(k, old), to: disp(k, v), value: v });
+  });
+  (R.kontakty || []).forEach((c) => {
+    if (!c || !(c.name || c.email || c.phone)) return;
+    const ex = (base.contacts || []).find((x) => (c.email && x.email?.toLowerCase() === c.email.toLowerCase()) || (c.name && x.name?.toLowerCase() === c.name.toLowerCase()));
+    const merged = { ...(ex || {}), ...Object.fromEntries(Object.entries(c).filter(([, v]) => v)) };
+    if (ex && contactsText([ex]) === contactsText([merged])) return;
+    rows.push({ kind: 'contact', label: ex ? 'Kontakt (změna)' : 'Nový kontakt', from: ex ? contactsText([ex]) : '—', to: contactsText([merged]), value: merged, match: ex });
+  });
+  if (Array.isArray(R.harmonogram) && R.harmonogram.length) {
+    const s = R.harmonogram.map((h) => ({ time: isTime(h.time) ? h.time : '', what: h.what || '', music: h.music || '' }));
+    if (scheduleText(s) !== scheduleText(base.schedule)) rows.push({ kind: 'schedule', label: 'Harmonogram', from: scheduleText(base.schedule) || '—', to: scheduleText(s), value: s });
+  }
+  if (R.poznamka) rows.push({ kind: 'note', label: 'Poznámka (doplní se)', from: '', to: R.poznamka, value: R.poznamka });
+  (R.ukolySplnene || []).forEach((t) => {
+    const i = (base.tasks || []).findIndex((x) => !x.done && x.label.toLowerCase() === String(t).toLowerCase());
+    if (i >= 0) rows.push({ kind: 'task', label: 'Úkol', from: base.tasks[i].label, to: 'vyřízeno', value: i });
+  });
+  return rows;
+}
+
+function proposal() {
+  const R = S.mail.result;
+  let ev = R.rozhodnuti === 'uprava' ? find(R.eventId) : null;
+  const mode = R.rozhodnuti === 'neni_akce' ? 'none' : ev ? 'update' : 'new';
+  const base = ev || { fee: {}, info: {}, contacts: [], schedule: [], tasks: taskTemplate().map((label) => ({ label, done: false })) };
+  return { R, ev, mode, base, rows: mode === 'none' ? [] : buildRows(base, R) };
+}
+
+function proposalHtml() {
+  const { R, ev, mode, rows } = proposal();
+  if (mode === 'none') {
+    return `<section class="card"><h2>Tohle nevypadá na akci</h2><p class="small">${esc(R.duvod || '')}</p>
+      <div class="btn-row"><a class="btn" href="#/nova">Přesto založit ručně</a><button class="btn" data-a="mail-clear">Vložit jiný e-mail</button></div></section>`;
+  }
+  const dateRow = rows.find((r) => r.key === 'date' || (r.key === 'start' && ev?.start));
+  return `<section class="card">
+    <h2>${mode === 'update' ? 'Úprava akce' : 'Nová akce'}</h2>
+    ${mode === 'update' ? `<p class="small">Patří k: <a href="#/akce/${ev.id}">${esc(ev.title)}</a> (${esc(fmtDate(ev.date))})</p>` : ''}
+    ${R.rozhodnuti === 'uprava' && !ev ? '<p class="small err">Claude akci přiřadil, ale v seznamu ji nenacházím, proto ji zakládám jako novou.</p>' : ''}
+    <p class="small muted">${esc(R.shrnuti || R.duvod || '')}</p>
+    ${clashHtml(clashes(dateRow ? R.pole.date || ev?.date : ev?.date || R.pole?.date, ev?.id))}
+    ${rows.length ? `<div style="overflow-x:auto"><table class="diff"><thead><tr><th><span class="sr-only">Použít</span></th><th>Co</th><th>Bylo</th><th>Bude</th></tr></thead><tbody>
+      ${rows.map((r, i) => `<tr><td><input type="checkbox" checked data-row="${i}" aria-label="Použít: ${esc(r.label)}" style="width:20px;height:20px;accent-color:var(--accent)"></td>
+        <td>${esc(r.label)}</td><td class="old">${esc(r.from)}</td><td class="new">${esc(r.to)}</td></tr>`).join('')}
+    </tbody></table></div>` : '<p class="empty">E-mail nepřináší žádnou změnu údajů. Uložit ho můžete do historie akce.</p>'}
+    ${mode === 'update' && dateRow ? `<div class="reason"><div class="field"><label class="lbl" for="mv-reason">Důvod změny termínu</label>
+      <input class="in" id="mv-reason" value="${esc(R.zmenaTerminu?.duvod || '')}" placeholder="proč se termín mění"></div></div>` : ''}
+    <div class="btn-row">
+      <button class="btn btn-primary" data-a="apply">${mode === 'update' ? 'Uložit změny k akci' : 'Založit akci'}</button>
+      <button class="btn" data-a="mail-clear">Zahodit</button>
+    </div>
+    <span class="tiny">Celý e-mail se uloží k akci a změny se zapíšou do historie.</span>
+  </section>`;
+}
+
+async function applyProposal(btn) {
+  const { R, ev, mode, base, rows } = proposal();
+  const on = new Set([...document.querySelectorAll('[data-row]')].filter((c) => c.checked).map((c) => +c.dataset.row));
+  const use = rows.filter((_, i) => on.has(i));
+  const next = JSON.parse(JSON.stringify(base));
+  use.forEach((r) => {
+    if (r.kind === 'field') setPath(next, r.key, r.value);
+    if (r.kind === 'contact') {
+      next.contacts = next.contacts || [];
+      const i = r.match ? next.contacts.findIndex((c) => contactsText([c]) === contactsText([r.match])) : -1;
+      if (i >= 0) next.contacts[i] = r.value; else next.contacts.push(r.value);
+    }
+    if (r.kind === 'schedule') next.schedule = r.value;
+    if (r.kind === 'note') next.notes = [next.notes, r.value].filter(Boolean).join('\n');
+    if (r.kind === 'task') next.tasks[r.value].done = true;
+  });
+  const changes = use.map((r) => ({ label: r.kind === 'task' ? 'Úkol vyřízen' : r.label, from: r.kind === 'task' ? '' : r.from, to: r.kind === 'task' ? r.from : r.to }));
+  const at = new Date().toISOString();
+  const email = { at, by: who(), summary: R.shrnuti || 'E-mail', text: S.mail.text };
+  const entry = { at, by: who(), source: 'e-mail', summary: R.shrnuti || '', changes };
+  btn.disabled = true;
+  try {
+    if (mode === 'update') {
+      const dateRow = use.find((r) => r.key === 'date' || (r.key === 'start' && ev.start));
+      const reason = document.getElementById('mv-reason')?.value.trim() || '';
+      const { id, history, emails, dateHistory, createdAt, ...data } = next;
+      const upd = { ...data, emails: arrayUnion(email), history: arrayUnion(entry), updatedAt: serverTimestamp() };
+      if (dateRow && ev.date) upd.dateHistory = arrayUnion({ date: ev.date, start: ev.start || '', reason: reason || 'změna z e-mailu', at });
+      await updateDoc(evRef(ev.id), upd);
+      S.mail = { text: '', target: '', busy: false, result: null, error: '' };
+      toast('Akce upravena');
+      location.hash = '#/akce/' + ev.id;
+    } else {
+      next.title = next.title || 'Nová akce';
+      next.status = next.status || 'poptavka';
+      next.type = next.type || 'Jiné';
+      next.fee = { method: 'faktura', ...next.fee };
+      next.source = next.source || 'email';
+      const ref = await addDoc(collection(db, 'events'), {
+        ...next, emails: [email], dateHistory: [], history: [{ ...entry, summary: 'Založeno z e-mailu. ' + (R.shrnuti || '') }],
+        createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      });
+      S.mail = { text: '', target: '', busy: false, result: null, error: '' };
+      toast('Akce založena');
+      location.hash = '#/akce/' + ref.id;
+    }
+  } catch (err) {
+    btn.disabled = false;
+    toast('Uložení se nepovedlo: ' + err.message);
+  }
+}
+
+/* ================= Nastavení ================= */
+
+function viewSettings() {
+  const s = S.settings;
+  return `<section class="card"><h2>Claude (zpracování e-mailů)</h2>
+    <p class="small muted">API klíč z console.anthropic.com (Billing: dobijte malý kredit, třeba 5 $). Klíč je uložený v databázi, kam mají přístup jen přihlášení správci aplikace.</p>
+    <form id="ai" class="stack">
+      <div class="field"><label class="lbl" for="f-key">API klíč</label><input class="in" id="f-key" name="key" type="password" autocomplete="off" placeholder="sk-ant-… (nechte prázdné, pokud neměníte)"></div>
+      ${sel('model', 'Model', MODELS, s.model || MODELS[0][0])}
+      <button class="btn btn-primary" type="submit">Uložit</button>
+    </form></section>
+  <section class="card"><h2>Šablona úkolů</h2>
+    <form id="tpl" class="stack"><div class="field"><label class="lbl" for="f-tasks">Každý úkol na nový řádek. Přidá se ke každé nové akci.</label>
+      <textarea class="in" id="f-tasks" name="tasks" rows="9">${esc(taskTemplate().join('\n'))}</textarea></div>
+      <button class="btn" type="submit">Uložit šablonu</button></form></section>
+  <section class="card"><h2>Záloha a export</h2>
+    <p class="small muted">Bezplatná databáze zálohy nedělá. Stáhněte si zálohu třeba jednou za měsíc a uložte ji na Disk.</p>
+    <button class="btn" data-a="export-json">Stáhnout zálohu všech dat</button>
+    <p class="small muted">Export příjmů z akcí do tabulky Evidence příjmů (list Příjmy). Zahrnuje zaplacené akce a přijaté zálohy.</p>
+    <div class="btn-row"><button class="btn" data-a="export-csv" data-v="${new Date().getFullYear()}">Příjmy ${new Date().getFullYear()} (CSV)</button>
+      <button class="btn" data-a="export-csv" data-v="${new Date().getFullYear() - 1}">Příjmy ${new Date().getFullYear() - 1} (CSV)</button></div>
+  </section>
+  <section class="card"><h2>Účet</h2><p class="small muted">Přihlášen: ${esc(S.user.email)}</p>
+    <button class="btn" data-a="logout">Odhlásit se</button></section>`;
+}
+
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+// Řádky ve stejném tvaru jako list „Příjmy“ v tabulce Evidence příjmů.
+function exportIncome(year) {
+  const wayOf = (m) => ({ hotove: 'Hotovost', qr: 'QR / karta na místě' }[m] || 'Převod na účet');
+  const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lines = ['Datum;Částka;Druh příjmu;Způsob platby;Od koho / za co;Poznámka'];
+  const add = (e, date, amount, what) => {
+    if (!String(date || '').startsWith(String(year)) || !amount) return;
+    lines.push([date, amount, 'Svatby a firemní akce', wayOf(e.fee?.method), e.title, what + (e.fee?.invoice ? ', faktura ' + e.fee.invoice : '')].map(q).join(';'));
+  };
+  S.events.forEach((e) => {
+    const f = e.fee || {};
+    const zal = f.zalohaPaid ? num(f.zaloha) : 0;
+    add(e, e.date, zal, 'záloha');
+    if (e.status === 'zaplaceno') add(e, f.paidAt || e.date, total(e) - zal, zal ? 'doplatek' : 'honorář');
+  });
+  if (lines.length === 1) { toast('Za rok ' + year + ' nejsou žádné přijaté platby.'); return; }
+  download(`prijmy-z-akci-${year}.csv`, '﻿' + lines.join('\r\n'), 'text/csv;charset=utf-8');
+}
+
+/* ================= Události ================= */
+
+document.addEventListener('click', async (ev) => {
+  const el = ev.target.closest('[data-a]');
+  if (!el) return;
+  const a = el.dataset.a;
+  const r = route();
+  const e = r.id ? find(r.id) : null;
+  try {
+    if (a === 'login') {
+      try { await signInWithPopup(auth, new GoogleAuthProvider()); }
+      catch (err) { if (err.code === 'auth/popup-blocked') await signInWithRedirect(auth, new GoogleAuthProvider()); else throw err; }
+    }
+    if (a === 'logout') { await signOut(auth); location.hash = '#/prehled'; }
+    if (a === 'filter') { S.filter = el.dataset.v; render(true); }
+    if (a === 'day') { S.selDay = el.dataset.v; render(true); }
+    if (a === 'month') {
+      const d = +el.dataset.v;
+      const n = new Date();
+      const c = S.month || { y: n.getFullYear(), m: n.getMonth() };
+      if (!d) { S.month = null; S.selDay = today(); } else { const x = new Date(c.y, c.m + d, 1); S.month = { y: x.getFullYear(), m: x.getMonth() }; }
+      render(true);
+    }
+    if (a === 'task' && e) {
+      const tasks = e.tasks.map((t, i) => (i === +el.dataset.v ? { ...t, done: !t.done } : t));
+      const t = tasks[+el.dataset.v];
+      await updateDoc(evRef(e.id), { tasks, updatedAt: serverTimestamp(), history: arrayUnion(histEntry('ručně', [{ label: t.done ? 'Úkol vyřízen' : 'Úkol znovu otevřen', from: '', to: t.label }])) });
+    }
+    if (a === 'add-tasks' && e) await updateDoc(evRef(e.id), { tasks: taskTemplate().map((label) => ({ label, done: false })) });
+    if (a === 'paid' && e) {
+      await updateDoc(evRef(e.id), { status: 'zaplaceno', 'fee.paidAt': today(), updatedAt: serverTimestamp(), history: arrayUnion(histEntry('ručně', [{ label: 'Stav', from: STATUS[e.status].label, to: STATUS.zaplaceno.label }])) });
+      toast('Zaplaceno');
+    }
+    if (a === 'add-row') document.getElementById('rows-' + el.dataset.v).insertAdjacentHTML('beforeend', { contact: contactRow, plan: planRow, cost: costRow }[el.dataset.v]());
+    if (a === 'del-row') el.closest('.rowbox').remove();
+    if (a === 'delete') {
+      const id = document.getElementById('edit').dataset.id;
+      if (!confirm('Opravdu akci smazat i s historií? Pokud se jen nekoná, zvolte stav Zrušeno.')) return;
+      await deleteDoc(evRef(id));
+      toast('Smazáno');
+      location.hash = '#/akce';
+    }
+    if (a === 'doc-add' && e) {
+      const name = document.getElementById('doc-name').value.trim();
+      const url = document.getElementById('doc-url').value.trim();
+      if (!/^https?:\/\//.test(url)) { toast('Vložte celý odkaz začínající https://'); return; }
+      await updateDoc(evRef(e.id), { docs: arrayUnion({ name: name || 'Dokument', url, at: new Date().toISOString() }), updatedAt: serverTimestamp(),
+        history: arrayUnion(histEntry('ručně', [{ label: 'Dokument přidán', from: '', to: name || url }])) });
+      toast('Dokument přidán');
+    }
+    if (a === 'doc-del' && e) {
+      const d = e.docs[+el.dataset.v];
+      if (!confirm(`Odebrat odkaz „${d.name}“? Soubor na Disku zůstane.`)) return;
+      await updateDoc(evRef(e.id), { docs: e.docs.filter((_, i) => i !== +el.dataset.v), updatedAt: serverTimestamp() });
+    }
+    if (a === 'export-json') download(`cleo-akce-zaloha-${today()}.json`, JSON.stringify({ exported: new Date().toISOString(), settings: S.settings, events: S.events }, null, 2), 'application/json');
+    if (a === 'export-csv') exportIncome(el.dataset.v);
+    if (a === 'process') await processMail();
+    if (a === 'apply') await applyProposal(el);
+    if (a === 'mail-clear') { S.mail = { text: '', target: '', busy: false, result: null, error: '' }; render(true); }
+  } catch (err) {
+    console.error(err);
+    toast('Něco se nepovedlo: ' + err.message);
+  }
+});
+
+document.addEventListener('change', async (ev) => {
+  const el = ev.target;
+  const r = route();
+  const e = r.id ? find(r.id) : null;
+  try {
+    if (el.dataset.c === 'status' && e) {
+      await updateDoc(evRef(e.id), { status: el.value, ...(el.value === 'zaplaceno' && !e.fee?.paidAt ? { 'fee.paidAt': today() } : {}), updatedAt: serverTimestamp(), history: arrayUnion(histEntry('ručně', [{ label: 'Stav', from: STATUS[e.status]?.label || '', to: STATUS[el.value].label }])) });
+      toast('Stav: ' + STATUS[el.value].label);
+    }
+    if (el.dataset.c === 'eet' && e) {
+      await updateDoc(evRef(e.id), { 'fee.eet': el.checked, updatedAt: serverTimestamp(), history: arrayUnion(histEntry('ručně', [{ label: 'EET', from: '', to: el.checked ? 'zaevidováno' : 'nezaevidováno' }])) });
+    }
+    if (el.dataset.c === 'zaloha' && e) {
+      await updateDoc(evRef(e.id), { 'fee.zalohaPaid': el.checked, updatedAt: serverTimestamp(), history: arrayUnion(histEntry('ručně', [{ label: 'Záloha', from: '', to: el.checked ? 'přijata' : 'nepřijata' }])) });
+    }
+    if (el.id === 'f-date') { const c = document.getElementById('clash'); if (c) c.innerHTML = clashHtml(clashes(el.value, document.getElementById('edit')?.dataset.id)); }
+    if (el.id === 'f-date' || el.id === 'f-start') {
+      const box = document.getElementById('reason');
+      const old = find(document.getElementById('edit')?.dataset.id || '');
+      const d = document.getElementById('f-date').value;
+      const t = document.getElementById('f-start').value;
+      if (box && old) box.hidden = !old.date || (old.date === d && (!old.start || old.start === t));
+    }
+    if (el.id === 'mail-target') S.mail.target = el.value;
+  } catch (err) {
+    toast('Něco se nepovedlo: ' + err.message);
+  }
+});
+
+document.addEventListener('input', (ev) => {
+  if (ev.target.id === 'hledat') { S.search = ev.target.value; const l = document.getElementById('list'); if (l) l.innerHTML = listHtml(); }
+  if (ev.target.id === 'mail-text') S.mail.text = ev.target.value;
+});
+
+document.addEventListener('focusout', async (ev) => {
+  if (ev.target.id !== 'notes') return;
+  const e = find(route().id);
+  if (e && ev.target.value !== (e.notes || '')) {
+    await updateDoc(evRef(e.id), { notes: ev.target.value, updatedAt: serverTimestamp() });
+    toast('Poznámky uloženy');
+  }
+});
+
+document.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const f = ev.target;
+  try {
+    if (f.id === 'edit') await saveEdit(f);
+    if (f.id === 'ai') {
+      const key = f.key.value.trim();
+      if (key) await setDoc(doc(db, 'secret', 'anthropic'), { key });
+      await setDoc(doc(db, 'settings', 'main'), { model: f.model.value }, { merge: true });
+      f.key.value = '';
+      toast('Uloženo');
+    }
+    if (f.id === 'tpl') {
+      await setDoc(doc(db, 'settings', 'main'), { tasks: f.tasks.value.split('\n').map((x) => x.trim()).filter(Boolean) }, { merge: true });
+      toast('Šablona uložena');
+    }
+  } catch (err) {
+    toast('Uložení se nepovedlo: ' + err.message);
+  }
+});
+
+window.addEventListener('hashchange', () => { window.scrollTo(0, 0); render(true); });

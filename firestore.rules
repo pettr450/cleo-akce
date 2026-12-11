@@ -1,0 +1,19 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Stejné e-maily jako v config.js, malými písmeny.
+    function allowed() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in ['vas.email@gmail.com', 'houslistka@gmail.com'];
+    }
+
+    match /events/{id}   { allow read, write: if allowed(); }
+    match /settings/{id} { allow read, write: if allowed(); }
+    match /secret/{id}   { allow read, write: if allowed(); }
+
+    // Vše ostatní zakázáno.
+    match /{document=**} { allow read, write: if false; }
+  }
+}

@@ -1,0 +1,6 @@
+  apiKey: "AIzaSyBMYSfbiM6wqfbsnVGxSoCv9lZ1CXhAme8",
+  authDomain: "cleomusic-c8be0.firebaseapp.com",
+  projectId: "cleomusic-c8be0",
+  storageBucket: "cleomusic-c8be0.firebasestorage.app",
+  messagingSenderId: "662548643246",
+  appId: "1:662548643246:web:af2cf52eee1bb598859c3f"

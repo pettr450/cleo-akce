@@ -1,0 +1,10 @@
+{
+  "name": "Cleo – akce",
+  "short_name": "Cleo akce",
+  "start_url": "./#/prehled",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#17171a",
+  "theme_color": "#17171a",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
