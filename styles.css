@@ -474,3 +474,22 @@ select.ix.right { width: auto; max-width: 60%; text-align: right; }
 details.costs summary { cursor: pointer; font-size: 13.5px; font-weight: 700; color: var(--ink-2); padding: 4px 0; }
 details.costs[open] summary { margin-bottom: 6px; }
 #notes, #f-notes { min-height: 72px; }
+
+/* ================= v0.8: souhrn nahoře v detailu ================= */
+.herotop { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: start; }
+.herotx { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.hsum { padding: 0 8px; }
+.hs1 { font-size: 20px; font-weight: 800; line-height: 1.3; }
+.hs2 { font-size: 14px; font-weight: 600; color: var(--ink-2); margin-top: 2px; }
+.hprice { background: #1d4229; border: 1px solid #2c6a40; color: #a8ebbc; border-radius: 14px; padding: 10px 14px; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; min-width: 130px; }
+.hprice b { font-size: 22px; font-weight: 800; color: #c9f5d6; white-space: nowrap; }
+.hprice span { font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+@media (max-width: 520px) {
+  .herotop { grid-template-columns: minmax(0, 1fr); }
+  .hprice { flex-direction: row; align-items: baseline; justify-content: space-between; min-width: 0; }
+  .hs1 { font-size: 18px; }
+}
+
+/* ================= v0.9: zpracování e-mailů v importu ================= */
+.bar { height: 8px; border-radius: 99px; background: var(--surface-2); overflow: hidden; margin: 10px 0 4px; }
+.bar span { display: block; height: 100%; background: var(--accent); border-radius: 99px; transition: width .3s; }
