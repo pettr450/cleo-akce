@@ -362,3 +362,80 @@ textarea.big { min-height: 260px; font-size: 14px; }
   .light .lamp { width: 12px; height: 12px; }
 }
 @media (min-width: 700px) { .lights { grid-template-columns: repeat(5, minmax(0, 1fr)); } .light, .light.blue, .light.gray { grid-column: auto; } }
+
+/* ---------- v0.2: velké ikony typů ---------- */
+.typebox { width: 52px; flex-shrink: 0; align-self: stretch; min-height: 52px; border-radius: 10px; display: grid; place-items: center; font-size: 27px; line-height: 1; }
+.typebox.big { width: 64px; height: 64px; min-height: 0; align-self: flex-start; font-size: 34px; border-radius: 14px; }
+.ev { gap: 10px; }
+@media (max-width: 520px) { .typebox { width: 46px; font-size: 24px; } .ev .datebox { width: 48px; } .ev .chev { display: none; } }
+.side .typebox { width: 42px; font-size: 21px; min-height: 44px; }
+
+/* ---------- Pole, do kterých se píše rovnou ---------- */
+.ix { width: 100%; min-width: 0; background: rgba(255, 255, 255, .035); border: 1px solid transparent; border-radius: 8px; padding: 6px 8px; color: var(--ink); font-size: 16px; line-height: 1.35; font-weight: 600; transition: border-color .12s, background .12s; }
+.ix:hover { border-color: var(--line); }
+.ix:focus { outline: none; border-color: var(--accent); background: var(--bg); }
+.ix::placeholder { color: #827b80; font-weight: 500; }
+.ix.need { background: rgba(255, 107, 94, .08); }
+.ix.need::placeholder { color: #ff9a8f; font-weight: 700; }
+textarea.ix { resize: none; overflow: hidden; display: block; font-family: inherit; }
+input[type=date].ix, input[type=time].ix { color-scheme: dark; min-height: 36px; }
+select.ix { appearance: none; -webkit-appearance: none; cursor: pointer; padding-right: 26px; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: calc(100% - 13px) 55%, calc(100% - 8px) 55%; background-size: 5px 5px; background-repeat: no-repeat; }
+.ix.h1 { font-size: 22px; font-weight: 800; line-height: 1.25; padding: 4px 8px; }
+.ix.strong { font-weight: 800; }
+.ix.small, .ix.role { font-size: 14px; font-weight: 500; color: var(--ink-2); }
+.ix.num { text-align: right; }
+select.ix.right { width: auto; max-width: 60%; text-align: right; }
+.ix.chipsel { width: auto; height: 28px; padding: 0 24px 0 10px; border-radius: 999px; font-size: 13px; font-weight: 700; background-color: var(--surface-2); border-color: var(--line); }
+.ix.chipsel.s-poptavka, .ix.chipsel.s-potvrzeno, .ix.chipsel.s-ceka, .ix.chipsel.s-zaplaceno, .ix.chipsel.s-zruseno { border-color: transparent; }
+.hero-top { display: flex; gap: 12px; align-items: flex-start; }
+@media (max-width: 520px) { .typebox.big { width: 52px; height: 52px; font-size: 28px; } .ix.h1 { font-size: 20px; } }
+
+.il { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; align-items: center; gap: 4px; min-width: 0; }
+.il > label { font-size: 12.5px; font-weight: 700; color: var(--muted); }
+.ic-btn { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 9px; border: 1px solid var(--line); background: var(--surface); color: var(--accent); cursor: pointer; flex-shrink: 0; }
+.ic-btn.del { color: var(--muted); border-color: transparent; background: transparent; }
+.ic-btn.del:hover { color: var(--bad); }
+.ilist { display: flex; flex-direction: column; gap: 8px; }
+.irow { min-width: 0; }
+.irow.contact { display: flex; flex-direction: column; gap: 4px; }
+.irow.contact + .irow.contact { border-top: 1px solid var(--line); padding-top: 8px; }
+.crow1 { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto; gap: 4px; align-items: center; }
+.irow.plan { display: grid; grid-template-columns: 112px minmax(0, 1fr) auto; gap: 6px; align-items: start; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+.irow.plan:last-child { border-bottom: none; }
+.irow.cost { display: grid; grid-template-columns: minmax(0, 1fr) 110px auto; gap: 6px; align-items: center; }
+.addrow { align-self: flex-start; color: var(--accent); }
+.igrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+@media (max-width: 520px) { .igrid { grid-template-columns: minmax(0, 1fr); } }
+.ifield { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.money { align-items: center; }
+.money > label { font-size: 14px; }
+.mval { display: flex; align-items: center; gap: 6px; max-width: 60%; }
+.mval .ix { width: 130px; }
+.travel { font-size: 14px; }
+.fact .ix { font-size: 15px; }
+@media (max-width: 520px) { .fact .ix { font-size: 16px; } }
+
+/* Našeptávač adres */
+.ac-list { position: absolute; left: 0; right: 0; top: 100%; z-index: 30; list-style: none; margin: 4px 0 0; padding: 4px; background: var(--surface-2); border: 1px solid var(--field); border-radius: 12px; box-shadow: 0 12px 30px rgba(0, 0, 0, .45); max-height: 300px; overflow: auto; }
+.ac-list button { width: 100%; display: flex; gap: 8px; align-items: flex-start; text-align: left; padding: 9px 10px; border: none; background: transparent; color: var(--ink); font-size: 14px; font-weight: 600; border-radius: 8px; cursor: pointer; line-height: 1.35; }
+.ac-list button:hover, .ac-list button:focus { background: var(--surface); }
+.ac-list svg { flex-shrink: 0; margin-top: 2px; color: #EA4335; }
+.il { position: relative; }
+.field { position: relative; }
+.ix.chipsel.s-poptavka { background-color: #4a3d16; color: #f6d77e; }
+.ix.chipsel.s-potvrzeno { background-color: #1d4229; color: #8fe0a8; }
+.ix.chipsel.s-ceka { background-color: #1c3555; color: #9cc6ff; }
+.ix.chipsel.s-zaplaceno { background-color: #35353b; color: #c9c5c8; }
+.ix.chipsel.s-zruseno { background-color: #4d2222; color: #ffaaa0; }
+.ix.chipsel { max-width: 100%; }
+
+/* ---------- Nová akce: tlačítka nahoře, zvýraznění z e-mailu ---------- */
+.formbar { position: sticky; top: 109px; z-index: 8; display: flex; align-items: center; gap: 10px; margin: -16px -16px 0; padding: 10px 16px; background: rgba(23, 23, 26, .94); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+.formbar h1 { flex: 1; min-width: 0; font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (min-width: 900px) { .formbar { top: 61px; margin: -16px 0 0; border-radius: 0 0 14px 14px; border: 1px solid var(--line); border-top: none; } }
+@media (max-width: 520px) { .formbar .btn-row > a.btn { display: none; } }
+.aifill { box-shadow: 0 0 0 2px #6fd38f inset; background-color: #1d2a21 !important; }
+.okbox { background: #1d3325; color: #bdf0cc; border-radius: 12px; padding: 10px 12px; font-size: 13px; line-height: 1.5; }
+#quick-out { display: flex; flex-direction: column; gap: 8px; }
+#quick-out:empty { display: none; }
+@media (min-width: 1000px) { .formsplit > .quickmail { top: 146px; } }
