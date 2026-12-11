@@ -33,7 +33,7 @@ const FIELDS = [
   ['title', 'Název'], ['type', 'Typ'], ['status', 'Stav'], ['date', 'Datum'], ['arrive', 'Být na místě'], ['start', 'Začátek'], ['end', 'Konec'],
   ['departure', 'Odjezd'], ['source', 'Odkud přišla'], ['place', 'Místo'], ['address', 'Adresa'], ['spot', 'Kde přesně hraje'],
   ['parking', 'Parkování a vykládka'], ['planB', 'Plán B při dešti'],
-  ['fee.honorar', 'Honorář'], ['fee.cestovne', 'Cestovné'], ['fee.zaloha', 'Záloha'], ['fee.zalohaRequired', 'Záloha potřeba'], ['fee.method', 'Způsob platby'],
+  ['fee.honorar', 'Honorář'], ['fee.free', 'Zdarma'], ['fee.cestovne', 'Cestovné'], ['fee.zaloha', 'Záloha'], ['fee.zalohaRequired', 'Záloha potřeba'], ['fee.method', 'Způsob platby'],
   ['fee.invoice', 'Číslo faktury'],
   ...INFO.map(([k, l]) => ['info.' + k, l]),
 ];
@@ -47,15 +47,10 @@ const MODELS = [
   ['claude-haiku-5-5', 'Haiku 5.5 – nejlevnější'],
   ['claude-opus-5-5', 'Opus 5.5 – nejpřesnější'],
 ];
-const FILTERS = [
-  ['vse', 'Nadcházející'], ['chybi', 'Chybí údaje'], ['ok', 'V pořádku'], ['poptavky', 'Poptávky k potvrzení'],
-  ['penize', 'Čeká na peníze'], ['archiv', 'Hotové a zrušené'],
-];
-const APP_VERSION = '0.6.2 alfa';
+const APP_VERSION = '0.7 alfa';
 // Ceny Claude API v USD za milion tokenů [vstup, výstup].
 const PRICES = { 'claude-sonnet-5-5': [2, 10], 'claude-haiku-5-5': [0.1, 0.5], 'claude-opus-5-5': [4, 20] };
 const MONTHS = ['leden', 'únor', 'březen', 'duben', 'květen', 'červen', 'červenec', 'srpen', 'září', 'říjen', 'listopad', 'prosinec'];
-const MON = ['led', 'úno', 'bře', 'dub', 'kvě', 'čvn', 'čvc', 'srp', 'zář', 'říj', 'lis', 'pro'];
 const WD = ['neděle', 'pondělí', 'úterý', 'středa', 'čtvrtek', 'pátek', 'sobota'];
 const WD2 = ['Ne', 'Po', 'Út', 'St', 'Čt', 'Pá', 'So'];
 
@@ -135,6 +130,8 @@ const mapsEmbed = (q) => 'https://maps.google.com/maps?q=' + encodeURIComponent(
 const getPath = (o, p) => p.split('.').reduce((a, k) => (a == null ? undefined : a[k]), o);
 const setPath = (o, p, v) => { const ks = p.split('.'); let t = o; ks.slice(0, -1).forEach((k) => { t[k] = t[k] && typeof t[k] === 'object' ? t[k] : {}; t = t[k]; }); t[ks.at(-1)] = v; };
 const byDate = (a, b) => (a.date || '0000').localeCompare(b.date || '0000') || (a.start || '').localeCompare(b.start || '');
+const FREE_RE = /^\s*(zdarma|free|0{3,})\s*$/i;
+const isFree = (e) => !!e.fee?.free;
 const total = (e) => num(e.fee?.honorar) + num(e.fee?.cestovne);
 const paid = (e) => (e.status === 'zaplaceno' ? total(e) : e.fee?.zalohaPaid ? num(e.fee?.zaloha) : 0);
 const costsSum = (e) => (e.costs || []).reduce((a, c) => a + num(c.amount), 0);
@@ -173,13 +170,34 @@ function gapsCalc(e) {
   const soft = [];
   if (!isDate(e.date)) crit.push('datum');
   if (!e.address) crit.push(e.place ? 'přesná adresa' : 'adresa');
+  else if (!isPreciseAddr(e)) crit.push('přesná adresa');
   else if (addrWarn(e)) crit.push('ověřit adresu');
-  if (!(e.contacts || []).some((c) => c.phone || c.email)) crit.push('kontakt');
+  // Na místě je potřeba hlavně zavolat, takže se počítá jen telefon. E-mail je navíc.
+  if (!(e.contacts || []).some((c) => c.phone)) crit.push('telefon');
   if (!e.arrive && !e.start) crit.push('čas příjezdu');
+  if (timeIssues(e).length) crit.push('nesedí časy');
   if (clashes(e.date, e.id).length) crit.push('kolize termínu');
-  if (!num(e.fee?.honorar)) soft.push('cena');
+  if (!num(e.fee?.honorar) && !isFree(e)) soft.push('cena');
   if (!e.info?.repertoar) soft.push('repertoár');
   return { crit, soft };
+}
+// Přesná adresa = ulice nebo číslo domu (PSČ se nepočítá), nebo konkrétní místo vybrané z mapy, nebo potvrzená ručně.
+const isPreciseAddr = (e) => !!e.address && (!!e.addrPoi || (e.geoCheck?.confirmed && e.geoCheck.q === e.address)
+  || /\d/.test(e.address.replace(/\b\d{3}\s?\d{2}\b/g, '')));
+const tmin = (t) => (isTime(t) ? +t.slice(0, 2) * 60 + +t.slice(3, 5) : null);
+// Časy, které nedávají smysl (červený vykřičník v detailu).
+function timeIssues(e) {
+  if (e.status === 'zruseno' || isPast(e)) return [];
+  const out = [];
+  const a = tmin(e.arrive); const st = tmin(e.start); const en = tmin(e.end); const dep = tmin(e.departure);
+  const target = a ?? st;
+  if (a !== null && st !== null && a > st) out.push(`Příjezd (${e.arrive}) je až po začátku hraní (${e.start}).`);
+  if (st !== null && en !== null && en <= st && en > 300) out.push(`Konec hraní (${e.end}) je dřív než začátek (${e.start}).`);
+  if (dep !== null && target !== null) {
+    if (dep >= target) out.push(`Odjezd z domova (${e.departure}) je až po ${a !== null ? 'příjezdu' : 'začátku'} (${a !== null ? e.arrive : e.start}).`);
+    else if (e.travel?.min && dep + e.travel.min > target) out.push(`Při odjezdu v ${e.departure} a cestě ${fmtDur(e.travel.min)} na ${a !== null ? e.arrive : e.start} nedojedete.`);
+  }
+  return out;
 }
 const isPast = (e) => isDate(e.date) && e.date < today();
 // Červeně jen to, co hoří: chybí důležitý údaj a akce je do 30 dní (nebo nemá datum).
@@ -205,7 +223,6 @@ function catCalc(e) {
   if (lv === 'soft') return 'yellow';
   return e.status === 'poptavka' ? 'blue' : 'green';
 }
-const isArchived = (e) => cat(e) === 'done';
 const isCurrent = (e) => ['red', 'yellow', 'blue', 'green'].includes(cat(e));
 const BUCKET = {
   kriticke: (e) => cat(e) === 'red',
@@ -229,6 +246,7 @@ function disp(key, v) {
   if (key === 'source') return SOURCES[v] || v;
   if (key === 'fee.zalohaRequired') return { ano: 'Ano', ne: 'Ne, neposílá se' }[v] || v;
   if (key === 'date') return fmtDate(v);
+  if (key === 'fee.free') return v ? 'ano, hraje se zdarma' : 'ne';
   if (MONEY_KEYS.includes(key)) return money(v);
   return String(v);
 }
@@ -254,7 +272,7 @@ const S = {
   user: null, denied: '', loaded: false, events: [], settings: {},
   month: null, selDay: today(), filter: 'vse', search: '', ov: '', ovDay: '',
   mail: { text: '', target: '', busy: false, result: null, error: '' },
-  year: null, pending: false, quick: null, imp: null, web: null, addrQ: {}, mapyErr: 0, travelBusy: '', travelErr: {}, travelTried: new Set(),
+  year: null, pending: false, quick: null, imp: null, web: null, addrQ: {}, mapyErr: 0, sugOpen: {}, travelBusy: '', travelErr: {}, travelTried: new Set(),
 };
 let unsubs = [];
 const $app = document.getElementById('app');
@@ -313,7 +331,7 @@ function renderNow(force = false) {
   if (r.name === 'akce' && r.id && r.sub === 'upravit') body = viewEdit(find(r.id), r);
   else if (r.name === 'akce' && r.id) body = viewSplit(r.id);
   else if (r.name === 'nova') body = viewEdit(null, r);
-  else if (r.name === 'akce') body = viewList();
+  else if (r.name === 'akce') { location.replace('#/prehled'); return; }
   else if (r.name === 'kalendar') body = viewCalendar();
   else if (r.name === 'email') body = viewEmail(r);
   else if (r.name === 'nastaveni') body = viewSettings();
@@ -343,13 +361,14 @@ const isEditing = () => { const a = document.activeElement; return !!a && a !== 
 const autosize = (t) => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; };
 
 function layout(r) {
-  const tab = (n, l, extra = '') => `<a href="#/${n}" ${r.name === n ? 'aria-current="page"' : ''} ${n === 'nastaveni' ? 'aria-label="Nastavení"' : ''}>${l}${extra}</a>`;
+  const cur = r.name === 'akce' || r.name === 'email' ? 'prehled' : r.name;
+  const tab = (n, l, extra = '') => `<a href="#/${n}" ${cur === n ? 'aria-current="page"' : ''} ${n === 'nastaveni' ? 'aria-label="Nastavení"' : ''}>${l}${extra}</a>`;
   const crit = S.events.filter(BUCKET.kriticke).length;
   return `<header class="top"><span class="ver">v${APP_VERSION}</span><div class="top-in">
     <a class="brand" href="#/prehled"><span class="logo">${icon('note', 18)}</span><span class="brand-tx">Cleo</span></a>
     <nav class="tabs" aria-label="Hlavní navigace">
       ${tab('prehled', 'Přehled', crit ? `<span class="count crit"><span class="sr-only">kritických: </span>${crit}</span>` : '')}
-      ${tab('kalendar', 'Kalendář')}${tab('akce', 'Akce')}
+      ${tab('kalendar', 'Kalendář')}
       ${tab('nastaveni', `<span class="tab-ic" aria-hidden="true">${icon('gear', 18)}</span><span class="tab-tx">Nastavení</span>`)}
     </nav>
     <a class="btn btn-primary add" href="#/nova">${icon('plus')}<span>Nová<span class="long"> akce</span></span></a>
@@ -369,39 +388,61 @@ function viewLogin() {
 
 /* ================= Karty a přehled ================= */
 
+function dateBox(e) {
+  if (!isDate(e.date)) return '<span class="d">?</span><span class="m">bez data</span>';
+  const d = toDate(e.date);
+  const left = daysTo(e.date);
+  const sub = d.getFullYear() !== new Date().getFullYear() ? String(d.getFullYear())
+    : left === 0 ? 'dnes' : left === 1 ? 'zítra' : left > 1 ? `za ${left} ${left < 5 ? 'dny' : 'dní'}` : left === -1 ? 'včera' : `před ${-left} dny`;
+  return `<span class="wd">${WD2[d.getDay()]}</span><span class="d">${d.getDate()}.${d.getMonth() + 1}.</span><span class="m">${sub}</span>`;
+}
+// ⚠ urgentní problém, ? něco doplnit. Ikona je vlevo vedle karty.
+const ICON_WARN = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 2.5 1.8 20.5h20.4z" fill="#ff6b5e"/><path d="M12 9v5.5" stroke="#2a1214" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="17.4" r="1.4" fill="#2a1214"/></svg>';
+const ICON_ASK = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#f0c96a"/><path d="M9.3 9.4a2.8 2.8 0 1 1 3.9 2.6c-.8.4-1.2.9-1.2 1.8v.4" stroke="#2b2316" stroke-width="2.2" fill="none" stroke-linecap="round"/><circle cx="12" cy="17.4" r="1.3" fill="#2b2316"/></svg>';
+
 function evCard(e, active = false) {
   const z = e.status === 'zruseno';
-  let box = '<span class="d">?</span><span class="m">bez data</span>';
-  if (isDate(e.date)) {
-    const d = toDate(e.date);
-    const y = d.getFullYear() !== new Date().getFullYear() ? ' ' + String(d.getFullYear()).slice(2) : '';
-    box = `<span class="wd">${WD2[d.getDay()]}</span><span class="d">${d.getDate()}</span><span class="m">${MON[d.getMonth()]}${y}</span>`;
-  }
+  const c = cat(e);
   const g = gaps(e);
   const lv = level(e);
-  const miss = [...g.crit, ...g.soft].filter((x) => x !== 'kolize termínu');
-  const clash = g.crit.includes('kolize termínu');
+  const miss = [...g.crit, ...g.soft].filter((x) => x !== 'kolize termínu' && x !== 'nesedí časy');
   const sep = '<span class="sep">·</span>';
   const parts = [
     miss.length ? `<span class="t-${lv === 'crit' ? 'red' : 'yellow'}">chybí ${esc(miss.join(', '))}</span>` : '',
-    clash ? '<span class="t-red">kolize termínu</span>' : '',
-    cat(e) === 'money' ? `<span class="t-gray">odehráno, čeká se na ${money(total(e) - paid(e))}</span>` : `<span class="t-plain">${shortState(e)}</span>`,
+    g.crit.includes('nesedí časy') ? '<span class="t-red">nesedí časy</span>' : '',
+    g.crit.includes('kolize termínu') ? '<span class="t-red">kolize termínu</span>' : '',
+    c === 'money' ? `<span class="t-gray">odehráno, čeká se na ${money(total(e) - paid(e))}</span>` : `<span class="t-plain">${shortState(e)}</span>`,
     needsEet(e) ? '<span class="t-yellow">EET!</span>' : '',
   ].filter(Boolean).join(sep);
   const hon = num(e.fee?.honorar);
   const ces = num(e.fee?.cestovne);
-  const price = z ? '' : hon
-    ? `<span class="pr-main">${money(hon)}</span>${ces ? `<span class="pr-sub">s dopravou ${money(hon + ces)}</span>` : ''}`
+  const price = z ? ''
+    : isFree(e) ? `<span class="pr-main pr-free">Zdarma</span>${ces ? `<span class="pr-sub">doprava ${money(ces)}</span>` : ''}`
+    : hon ? `<span class="pr-main">${money(hon)}</span>${ces ? `<span class="pr-sub">s dopravou ${money(hon + ces)}</span>` : ''}`
     : `<span class="pr-none">cena ?</span>${ces ? `<span class="pr-sub">doprava ${money(ces)}</span>` : ''}`;
-  return `<a class="ev c-${tone(e)} ${active ? 'active' : ''}" href="#/akce/${e.id}" ${active ? 'aria-current="true"' : ''}>
-    <div class="datebox db-${tone(e)} ${isDate(e.date) ? '' : 'nodate'}">${box}</div>
+  const flag = c === 'red' ? `<span class="flag" title="Urgentně doplnit">${ICON_WARN}</span>` : c === 'yellow' ? `<span class="flag" title="Doplnit údaje">${ICON_ASK}</span>` : '<span class="flag"></span>';
+  return `<div class="evrow">${flag}<a class="ev c-${tone(e)} ${active ? 'active' : ''}" href="#/akce/${e.id}" ${active ? 'aria-current="true"' : ''}>
+    <div class="datebox db-${tone(e)} ${isDate(e.date) ? '' : 'nodate'}">${dateBox(e)}</div>
     <div class="ev-body">
       <span class="ev-title"><span class="${z ? 'strike' : ''}">${typeMeta(e.type).emo} ${esc(e.title || 'Bez názvu')}</span></span>
       <span class="ev-meta">${esc([e.arrive ? 'na místě ' + e.arrive : e.start, e.place || e.address].filter(Boolean).join(' · ') || 'čas a místo chybí')}</span>
       <span class="ev-line">${parts}</span>
     </div>
     <span class="price">${price}</span>
-  </a>`;
+  </a></div>`;
+}
+// Seznam karet s oddělovači měsíců.
+function evList(list, activeId) {
+  let last = '';
+  return list.map((e) => {
+    const m = isDate(e.date) ? e.date.slice(0, 7) : 'bez';
+    let head = '';
+    if (m !== last) {
+      last = m;
+      head = `<div class="monthsep">${m === 'bez' ? 'Bez data' : MONTHS[+m.slice(5, 7) - 1] + ' ' + m.slice(0, 4)}</div>`;
+    }
+    return head + evCard(e, e.id === activeId);
+  }).join('');
 }
 
 function creditInfo() {
@@ -420,10 +461,15 @@ const OV = [
   ['hotovo', 'dark', 'Hotovo / zrušeno'],
 ];
 
-function overviewList() {
+// Co se právě ukazuje: hledání (napříč všemi akcemi), vybraný den, dlaždice, nebo nadcházející akce.
+function overviewItems() {
+  const q = norm(S.search.trim());
   let l;
   let title = 'Nadcházející akce';
-  if (S.ovDay) {
+  if (q) {
+    l = S.events.filter((e) => norm([e.title, e.place, e.address, contactsText(e.contacts), e.notes].join(' ')).includes(q));
+    title = `Hledání „${S.search.trim()}“`;
+  } else if (S.ovDay) {
     l = S.events.filter((e) => e.date === S.ovDay);
     title = fmtLong(S.ovDay);
   } else if (S.ov) {
@@ -431,21 +477,42 @@ function overviewList() {
     title = OV.find((x) => x[0] === S.ov)[2];
   } else l = S.events.filter(isCurrent);
   l = l.slice().sort(byDate);
+  if (q || S.ov === 'hotovo' || S.ov === 'penize') l.reverse();
+  // Akce bez data jsou vždycky nahoře, ať se na ně nezapomene.
   l = [...l.filter((e) => !isDate(e.date)), ...l.filter((e) => isDate(e.date))];
-  const clear = S.ov || S.ovDay ? '<button class="btn btn-sm btn-ghost" data-a="ov-clear">Zobrazit vše</button>' : '';
-  return `<div class="section-h"><h2>${esc(title)} <span class="tiny">${l.length}</span></h2>${clear}</div>
-    ${l.length ? `<div class="ev-list">${l.map((x) => evCard(x)).join('')}</div>`
-      : `<p class="empty">${S.ovDay ? `Volno. <a href="#/nova?date=${S.ovDay}">Přidat akci na tento den</a>` : 'Nic tu není. 🎻'}</p>`}`;
+  return { l, title };
+}
+const searchBox = (ph) => `<div class="search sm">${icon('search', 16)}<label class="sr-only" for="hledat">Hledat</label>
+  <input id="hledat" type="search" value="${esc(S.search)}" placeholder="${ph}" autocomplete="off"></div>`;
+function listBody(activeId) {
+  const { l } = overviewItems();
+  return l.length ? `<div class="ev-list">${evList(l, activeId)}</div>`
+    : `<p class="empty">${S.search ? 'Nic nenalezeno.' : S.ovDay ? `Volno. <a href="#/nova?date=${S.ovDay}">Přidat akci na tento den</a>` : 'Nic tu není. 🎻'}</p>`;
+}
+function overviewList() {
+  const { l, title } = overviewItems();
+  const clear = S.ov || S.ovDay || S.search ? '<button class="btn btn-sm btn-ghost" data-a="ov-clear">Zobrazit vše</button>' : '';
+  return `<div class="section-h"><h2 id="list-title">${esc(title)} <span class="tiny">${l.length}</span></h2>${clear}</div>
+    ${searchBox('Hledat akci, klienta, místo… (i ve starých)')}
+    <div id="list">${listBody()}</div>`;
 }
 
 function viewOverview() {
   if (!S.loaded) return '<p class="loading">Načítám akce…</p>';
   const t = today();
   const y = S.year || +t.slice(0, 4);
-  const yearEv = S.events.filter((e) => (e.date || '').startsWith(String(y)) && e.status !== 'zruseno');
-  const earned = yearEv.reduce((s2, e) => s2 + paid(e), 0);
-  const expected = yearEv.filter((e) => e.status !== 'poptavka').reduce((s2, e) => s2 + total(e) - paid(e), 0);
-  const costs = yearEv.filter((e) => e.status !== 'poptavka').reduce((s2, e) => s2 + costsSum(e), 0);
+  const yearEv = S.events.filter((e) => (e.date || '').startsWith(String(y)) && e.status !== 'zruseno' && e.status !== 'poptavka');
+  // Peníze zvlášť za hraní a za dopravu (doprava jen pokrývá auto, není to výdělek).
+  const split = (e) => {
+    const hon = num(e.fee?.honorar);
+    const ces = num(e.fee?.cestovne);
+    if (e.status === 'zaplaceno') return { ph: hon, pc: ces, hon, ces };
+    const z = e.fee?.zalohaPaid ? num(e.fee?.zaloha) : 0;
+    return { ph: Math.min(z, hon), pc: Math.max(0, z - hon), hon, ces };
+  };
+  const sum = { ph: 0, pc: 0, eh: 0, ec: 0 };
+  yearEv.forEach((e) => { const x = split(e); sum.ph += x.ph; sum.pc += x.pc; sum.eh += x.hon - x.ph; sum.ec += x.ces - x.pc; });
+  const costs = yearEv.reduce((s2, e) => s2 + costsSum(e), 0);
   const cr = creditInfo();
   const tiles = OV.map(([k, cls, label]) => {
     const n = S.events.filter(BUCKET[k]).length;
@@ -463,46 +530,19 @@ function viewOverview() {
         <div class="row"><h2>Peníze</h2>
           <div class="yearsw"><button class="btn btn-icon btn-sm" data-a="year" data-v="-1" aria-label="Předchozí rok">${icon('left', 16)}</button>
           <strong>${y}</strong><button class="btn btn-icon btn-sm" data-a="year" data-v="1" aria-label="Další rok">${icon('right', 16)}</button></div></div>
-        <div class="stats two">
-          <div class="stat"><span class="tiny">Přijato</span><b>${money(earned)}</b></div>
-          <div class="stat"><span class="tiny">Ještě přijde</span><b>${money(expected)}</b></div>
-          <div class="stat"><span class="tiny">Výdaje k akcím</span><b>${money(costs)}</b></div>
-          <div class="stat"><span class="tiny">Čistě</span><b>${money(earned + expected - costs)}</b></div>
-        </div>
+        <table class="mtable">
+          <thead><tr><th></th><th>Přijato</th><th>Ještě přijde</th></tr></thead>
+          <tbody>
+            <tr><th>Za hraní</th><td><b>${money(sum.ph)}</b></td><td>${money(sum.eh)}</td></tr>
+            <tr><th>Doprava</th><td>${money(sum.pc)}</td><td>${money(sum.ec)}</td></tr>
+            <tr><th>Výdaje k akcím</th><td colspan="2">−${money(costs)}</td></tr>
+            <tr class="tot"><th>Čistě za hraní</th><td colspan="2"><b>${money(sum.ph + sum.eh - costs)}</b> <span class="tiny">(přijato + přijde − výdaje)</span></td></tr>
+          </tbody>
+        </table>
+        <span class="tiny">Pro daně a limit paušální daně se do příjmů počítá i doprava, kterou fakturujete. Export pro Evidenci příjmů ji proto obsahuje.</span>
       </section>
     </div>
   </div>`;
-}
-
-/* ================= Seznam ================= */
-
-function filtered() {
-  const q = S.search.trim().toLowerCase();
-  const f = {
-    vse: isCurrent,
-    chybi: (e) => ['red', 'yellow'].includes(cat(e)),
-    ok: BUCKET.ok,
-    poptavky: (e) => e.status === 'poptavka' && isCurrent(e),
-    penize: BUCKET.penize,
-    archiv: isArchived,
-  }[S.filter] || isCurrent;
-  let l = S.events.filter(f).sort(byDate);
-  if (S.filter === 'archiv') l.reverse();
-  // Akce bez data jsou vždycky nahoře, ať se na ně nezapomene.
-  l = [...l.filter((e) => !isDate(e.date)), ...l.filter((e) => isDate(e.date))];
-  if (q) l = l.filter((e) => [e.title, e.place, e.address, contactsText(e.contacts)].join(' ').toLowerCase().includes(q));
-  return l;
-}
-const listHtml = () => (!S.loaded ? '<p class="loading">Načítám…</p>'
-  : filtered().map((x) => evCard(x)).join('') || `<p class="empty">${S.search ? 'Nic nenalezeno.' : 'V tomto filtru nic není.'}</p>`);
-
-function viewList() {
-  return `<div class="search">${icon('search')}<label class="sr-only" for="hledat">Hledat</label>
-    <input id="hledat" type="search" value="${esc(S.search)}" placeholder="Hledat akci, klienta, místo…" autocomplete="off"></div>
-  <div class="filters" role="group" aria-label="Filtr akcí">
-    ${FILTERS.map(([k, l]) => `<button class="filter" data-a="filter" data-v="${k}" aria-pressed="${S.filter === k}">${l}</button>`).join('')}
-  </div>
-  <section class="ev-list" id="list" aria-label="Seznam akcí">${listHtml()}</section>`;
 }
 
 /* ================= Kalendář ================= */
@@ -547,59 +587,159 @@ function viewCalendar() {
   const nodate = S.events.filter((e) => !isDate(e.date) && e.status !== 'zruseno');
   return `${monthGrid('day', S.selDay)}
   <section class="card"><div class="section-h"><h2>${esc(fmtLong(S.selDay))}</h2></div>
-    ${sel.length ? `<div class="ev-list">${sel.map((x) => evCard(x)).join('')}</div>`
+    ${sel.length ? `<div class="ev-list">${evList(sel)}</div>`
       : `<p class="empty">Volno. <a href="#/nova?date=${S.selDay}">Přidat akci na tento den</a></p>`}
   </section>
   ${nodate.length ? `<section class="card"><div class="section-h"><h2>Bez data</h2><span class="tiny">v kalendáři je nevidíte, dokud nemají datum</span></div>
-    <div class="ev-list">${nodate.map((x) => evCard(x)).join('')}</div></section>` : ''}`;
+    <div class="ev-list">${evList(nodate)}</div></section>` : ''}`;
 }
 
 /* ================= Detail se seznamem ================= */
 
-function sideList(id) {
-  return filtered().map((e) => evCard(e, e.id === id)).join('') || '<p class="empty">Nic tu není.</p>';
-}
-
+// Seznam vpravo v detailu ukazuje totéž co přehled (stejná dlaždice, den i hledání).
 function viewSplit(id) {
+  const { l, title } = overviewItems();
   return `<div class="split">
     <div class="split-main" data-ev="${esc(id)}">${viewDetail(find(id))}</div>
     <aside class="side card" aria-label="Seznam akcí">
-      <div class="search">${icon('search')}<label class="sr-only" for="hledat">Hledat</label>
-        <input id="hledat" type="search" value="${esc(S.search)}" placeholder="Hledat…" autocomplete="off"></div>
-      <label class="sr-only" for="side-filter">Filtr</label>
-      <select id="side-filter" class="in">${FILTERS.map(([k, l]) => `<option value="${k}" ${S.filter === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
-      <div class="ev-list side-list" id="list">${sideList(id)}</div>
+      <div class="section-h"><h2 class="small" id="list-title">${esc(title)} <span class="tiny">${l.length}</span></h2></div>
+      ${searchBox('Hledat…')}
+      <div id="list" class="side-list">${listBody(id)}</div>
     </aside>
   </div>`;
 }
 
 /* ================= Detail ================= */
 
-// Pole v detailu: klik a rovnou se píše, uloží se, když kliknete jinam.
-let uid = 0;
-const ix = (f, v, ph = '', type = 'text', cls = '', extra = '') =>
-  `<input class="ix ${cls}" data-f="${f}" data-v="${esc(v ?? '')}" type="${type}" value="${esc(v ?? '')}" placeholder="${esc(ph)}" aria-label="${esc(ph)}" ${extra}>`;
-const ixa = (f, v, ph = '', cls = '') =>
-  `<textarea class="ix auto ${cls}" data-f="${f}" data-v="${esc(v ?? '')}" rows="1" placeholder="${esc(ph)}" aria-label="${esc(ph)}">${esc(v ?? '')}</textarea>`;
-const ixs = (f, opts, v, label, cls = '') =>
-  `<select class="ix ${cls}" data-f="${f}" aria-label="${esc(label)}">${opts.map(([k, l]) => `<option value="${esc(k)}" ${k === (v ?? '') ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
-const lineField = (label, input, after = '', cls = '') => { const id = 'i' + ++uid; return `<div class="il ${cls}"><label for="${id}">${label}</label>${input.replace('<input', `<input id="${id}"`).replace('<textarea', `<textarea id="${id}"`).replace('<select', `<select id="${id}"`)}${after}</div>`; };
 const delBtn = (what) => `<button type="button" class="ic-btn del" data-a="row-del" aria-label="Odebrat ${what}">${icon('trash', 15)}</button>`;
 
-const contactEdit = (c = {}) => `<div class="irow contact">
-  <div class="crow1"><input class="ix strong" data-k="name" value="${esc(c.name)}" placeholder="Jméno" aria-label="Jméno">
-    <input class="ix role" data-k="role" value="${esc(c.role)}" placeholder="role" aria-label="Role">${delBtn('kontakt')}</div>
-  ${lineField('Telefon:', `<input class="ix" data-k="phone" type="tel" value="${esc(c.phone)}" placeholder="doplnit">`, c.phone ? `<a class="ic-btn" href="tel:${esc(c.phone.replace(/\s/g, ''))}" aria-label="Zavolat">${icon('phone', 15)}</a>` : '')}
-  ${lineField('E-mail:', `<input class="ix" data-k="email" type="email" value="${esc(c.email)}" placeholder="doplnit">`, c.email ? `<a class="ic-btn" href="mailto:${esc(c.email)}" aria-label="Napsat e-mail">${icon('mail', 15)}</a>` : '')}
-  ${lineField('FB / IG:', `<input class="ix" data-k="social" value="${esc(c.social)}" placeholder="odkaz nebo jméno">`, /^https?:\/\//.test(c.social || '') ? `<a class="ic-btn" href="${esc(c.social)}" target="_blank" rel="noopener" aria-label="Otevřít profil">${icon('right', 15)}</a>` : '')}
+const contactEdit = (c = {}, needPhone = false) => `<div class="irow contact">
+  <input class="ix strong" data-k="name" value="${esc(c.name)}" placeholder="Jméno" aria-label="Jméno">
+  <input class="ix role" data-k="role" value="${esc(c.role)}" placeholder="role (nevěsta…)" aria-label="Role">
+  <span class="wb"><input class="ix ${needPhone && !c.phone ? 'need' : ''}" data-k="phone" type="tel" value="${esc(c.phone)}" placeholder="telefon" aria-label="Telefon">${c.phone ? `<a class="ic-btn" href="tel:${esc(c.phone.replace(/\s/g, ''))}" aria-label="Zavolat">${icon('phone', 15)}</a>` : ''}</span>
+  <span class="wb"><input class="ix" data-k="email" type="email" value="${esc(c.email)}" placeholder="e-mail" aria-label="E-mail">${c.email ? `<a class="ic-btn" href="mailto:${esc(c.email)}" aria-label="Napsat e-mail">${icon('mail', 15)}</a>` : ''}</span>
+  <span class="wb"><input class="ix" data-k="social" value="${esc(c.social)}" placeholder="FB / IG" aria-label="Facebook nebo Instagram">${/^https?:\/\//.test(c.social || '') ? `<a class="ic-btn" href="${esc(c.social)}" target="_blank" rel="noopener" aria-label="Otevřít profil">${icon('right', 15)}</a>` : ''}</span>
+  ${delBtn('kontakt')}
 </div>`;
-const planEdit = (p = {}) => `<div class="irow plan">
+const planEdit = (p = {}) => `<div class="irow plan ${p.auto ? 'auto' : ''}">
   <input class="ix time" data-k="time" type="time" value="${esc(p.time)}" aria-label="Čas">
-  <div class="stack" style="gap:0;min-width:0"><input class="ix strong" data-k="what" value="${esc(p.what)}" placeholder="Co se děje" aria-label="Co se děje">
-    <input class="ix small" data-k="music" value="${esc(p.music)}" placeholder="hudba" aria-label="Hudba"></div>${delBtn('řádek')}</div>`;
+  <input class="ix strong" data-k="what" value="${esc(p.what)}" placeholder="Co se děje" aria-label="Co se děje">
+  <input class="ix small" data-k="music" value="${esc(p.music)}" placeholder="hudba" aria-label="Hudba">${delBtn('řádek')}</div>`;
 const costEdit = (c = {}) => `<div class="irow cost">
   <input class="ix" data-k="label" value="${esc(c.label)}" placeholder="Za co / komu" aria-label="Za co">
   <input class="ix num" data-k="amount" inputmode="decimal" value="${esc(c.amount)}" placeholder="Kč" aria-label="Částka">${delBtn('výdaj')}</div>`;
+// Harmonogram sestavený z časů akce, když vlastní chybí.
+function autoSchedule(d) {
+  const rows = [['arrive', 'Příjezd na místo'], ['start', 'Začátek hraní'], ['end', 'Konec hraní']]
+    .filter(([k]) => isTime(d[k])).map(([k, what]) => ({ time: d[k], what, music: '', auto: true }));
+  return rows;
+}
+
+// Pole formuláře: v detailu se ukládají hned (data-f), v Nové akci až tlačítkem (name).
+function FB(mode) {
+  const D = mode === 'detail';
+  const attr = (n, v) => (D ? `data-f="${n}" data-v="${esc(v ?? '')}"` : `name="${n}" id="f-${n}"`);
+  return {
+    D,
+    input: (n, v, ph = '', type = 'text', cls = '', extra = '') => `<input class="ix ${cls}" ${attr(n, v)} type="${type}" value="${esc(v ?? '')}" placeholder="${esc(ph)}" aria-label="${esc(LABELS[n] || ph)}" ${extra}>`,
+    area: (n, v, ph = '', cls = '') => `<textarea class="ix auto ${cls}" ${attr(n, v)} rows="1" placeholder="${esc(ph)}" aria-label="${esc(LABELS[n] || ph)}">${esc(v ?? '')}</textarea>`,
+    select: (n, opts, v, label, cls = '') => `<select class="ix ${cls}" ${D ? `data-f="${n}"` : `name="${n}" id="f-${n}"`} aria-label="${esc(label)}">${opts.map(([k, l]) => `<option value="${esc(k)}" ${k === (v ?? '') ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`,
+  };
+}
+const cell = (label, html, cls = '') => `<label class="cell ${cls}"><span class="cl">${label}</span>${html}</label>`;
+const addBtn = (list, label) => `<button type="button" class="btn btn-sm btn-ghost addrow" data-a="row-add" data-v="${list}">${icon('plus', 14)} ${label}</button>`;
+
+// Řádky akce společné pro detail i Novou akci: Kde, Kdy, Kontakt, Harmonogram, Peníze, Co je potřeba vědět.
+function eventRows(d, mode) {
+  const F = FB(mode);
+  const D = F.D;
+  const fee = d.fee || {};
+  const z = d.status === 'zruseno';
+  const need = (ok) => (ok ? '' : 'need');
+  const addr = d.address || d.place || '';
+  const cs = d.contacts?.length ? d.contacts : [{}];
+  const needPhone = !cs.some((c) => c.phone);
+  const sched = d.schedule?.length ? d.schedule : autoSchedule(d);
+  const ti = D ? timeIssues(d) : [];
+  const left = isDate(d.date) ? daysTo(d.date) : null;
+  const soon = left === 0 ? 'dnes' : left === 1 ? 'zítra' : left > 1 ? `za ${left} dní` : left < 0 ? 'proběhlo' : '';
+  const honVal = isFree(d) ? 'zdarma' : fee.honorar;
+  const extraInfo = [['spot', 'Kde hraje'], ['parking', 'Parkování'], ['planB', 'Plán B']].filter(([k]) => d[k]);
+  return `
+  <section class="card rowcard">
+    <div class="rowhead"><h2>Kde</h2></div>
+    <div class="kde ${D && addr ? 'withmap' : ''}">
+      <div class="kde-f">
+        <div class="cells two">
+          ${cell('Místo', F.input('place', d.place, 'obec nebo název místa', 'text', need(d.place || d.address)))}
+          ${cell('Adresa', F.input('address', d.address, 'začněte psát, aplikace napoví', 'text', need(d.address && (!D || isPreciseAddr(d))), 'data-ac="addr" autocomplete="off"'), 'acwrap')}
+        </div>
+        ${D && d.address && !isPreciseAddr(d) ? `<div class="hint t-red">Tohle je jen obec nebo místo bez čísla. Doplňte ulici a číslo, vyberte místo z návrhů, nebo <button class="linkbtn" data-a="addr-ok">potvrďte, že adresa stačí</button>.</div>` : ''}
+        ${D ? `<div id="addr-sug">${addrSugHtml(d)}</div><div id="addr-check">${addrCheckHtml(d)}</div><div id="travel-line" class="small">${travelLine(d)}</div>`
+          : `<input type="hidden" name="travelKm" value="${esc(d.travel?.km ?? '')}"><input type="hidden" name="travelMin" value="${esc(d.travel?.min ?? '')}"><input type="hidden" name="travelRate" value="${esc(d.travel?.rate ?? '')}"><input type="hidden" name="travelHr" value="${esc(d.travel?.hr ?? '')}">
+            <div class="row" style="justify-content:flex-start"><button type="button" class="btn btn-sm" data-a="travel-form">Spočítat cestovné</button><span class="small" id="travel-out">${d.travel?.km ? '🚗 ' + travelText(d.travel) : ''}</span></div>`}
+      </div>
+      ${D && addr ? `<a class="mapthumb" href="${mapsDir(addr, d.geo)}" target="_blank" rel="noopener" title="Otevřít navigaci v Google Maps">
+        <iframe title="Mapa" loading="lazy" tabindex="-1" referrerpolicy="no-referrer-when-downgrade" src="${mapsEmbed(d.geo ? `${d.geo.lat},${d.geo.lon}` : addr)}"></iframe>
+        <span>${ICON_MAP} Google Maps</span></a>` : ''}
+    </div>
+  </section>
+
+  <section class="card rowcard">
+    <div class="rowhead"><h2>Kdy${soon && !z ? ` <span class="soon">${soon}</span>` : ''}</h2>
+      ${D && isDate(d.date) && !z ? `<a class="btn btn-sm" href="${esc(gcalLink(d))}" target="_blank" rel="noopener" data-a="gcal">${ICON_CAL} Google Kalendář</a>` : ''}</div>
+    <div class="cells five">
+      ${cell('Datum', F.input('date', d.date, '', 'date', need(isDate(d.date))))}
+      ${cell('Na místě', F.input('arrive', d.arrive, '', 'time', need(d.arrive || d.start)))}
+      ${cell('Hraní od', F.input('start', d.start, '', 'time'))}
+      ${cell('Hraní do', F.input('end', d.end, '', 'time'))}
+      ${cell('Odjezd', F.input('departure', d.departure, '', 'time'))}
+    </div>
+    ${ti.map((x) => `<div class="hint t-red">⚠ ${esc(x)}</div>`).join('')}
+    ${(d.dateHistory || []).map((h) => `<span class="oldterm"><s>${esc(fmtDate(h.date))}${h.start ? ' ' + esc(h.start) : ''}</s> · ${esc(h.reason || 'bez udání důvodu')}</span>`).join('')}
+    ${D ? '' : `<div id="clash">${clashHtml(clashes(d.date, d.id))}</div>`}
+  </section>
+
+  <section class="card rowcard">
+    <div class="rowhead"><h2>Kontakt</h2>${needPhone ? '<span class="tiny t-red">chybí telefon</span>' : ''}</div>
+    <div class="chead" aria-hidden="true"><span>Jméno</span><span>Role</span><span>Telefon</span><span>E-mail</span><span>FB / IG</span><span></span></div>
+    <div class="ilist" data-list="contacts" id="rows-contact">${cs.map((c) => contactEdit(c, needPhone)).join('')}</div>
+    ${addBtn('contacts', 'Další kontakt')}
+  </section>
+
+  <section class="card rowcard">
+    <div class="rowhead"><h2>Harmonogram</h2>${!d.schedule?.length && sched.length ? '<span class="tiny">sestaveno z časů akce, upravte podle potřeby</span>' : ''}</div>
+    <div class="ilist" data-list="schedule" id="rows-plan">${(sched.length ? sched : [{}]).map(planEdit).join('')}</div>
+    ${addBtn('schedule', 'Přidat řádek')}
+  </section>
+
+  <section class="card rowcard">
+    <div class="rowhead"><h2>Peníze</h2>${D && !z ? `<span class="small">Celkem <b>${money(total(d))}</b> · zbývá přijmout <b>${money(total(d) - paid(d))}</b></span>` : ''}</div>
+    <div class="cells money6">
+      ${cell('Honorář', `<span class="wb">${F.input('fee.honorar', honVal, 'doplnit', 'text', 'num ' + (isFree(d) ? 'free' : need(num(fee.honorar))), 'inputmode="text"')}<button type="button" class="chipbtn ${isFree(d) ? 'on' : ''}" data-a="${D ? 'free' : 'free-form'}" aria-pressed="${isFree(d)}">Zdarma</button></span>`)}
+      ${cell(`Cestovné${D && d.travel?.km ? ` <span class="tiny">(${esc(travelFormula(d.travel))})</span>` : ''}`, F.input('fee.cestovne', fee.cestovne, '0', 'text', 'num', 'inputmode="decimal"'))}
+      ${cell('Záloha', F.select('fee.zalohaRequired', [['', 'zatím nevíme'], ['ano', 'ano, posílá se'], ['ne', 'neposílá se']], fee.zalohaRequired || '', 'Záloha'))}
+      ${fee.zalohaRequired !== 'ne' ? cell('Výše zálohy', F.input('fee.zaloha', fee.zaloha, '0', 'text', 'num', 'inputmode="decimal"')) : ''}
+      ${cell('Platba', F.select('fee.method', Object.entries(PAY), fee.method || 'faktura', 'Způsob platby'))}
+      ${cell('Číslo faktury', F.input('fee.invoice', fee.invoice, 'doplnit'))}
+    </div>
+    ${D ? `<div class="row" style="justify-content:flex-start">
+      ${fee.zalohaRequired !== 'ne' && (num(fee.zaloha) || fee.zalohaRequired === 'ano') ? `<label class="check"><input type="checkbox" data-c="zaloha" ${fee.zalohaPaid ? 'checked' : ''}> Záloha přijata</label>` : ''}
+      ${ONSITE.includes(fee.method) ? `<label class="check"><input type="checkbox" data-c="eet" ${fee.eet ? 'checked' : ''}> Zaevidováno v EET</label>` : ''}
+      ${fee.paidAt ? `<span class="tiny">Zaplaceno ${esc(fmtDate(fee.paidAt))}</span>` : ''}
+      ${d.status !== 'zaplaceno' && !z && total(d) ? '<button class="btn btn-sm" data-a="paid">Označit jako zaplaceno</button>' : ''}</div>` : ''}
+    <details class="costs" ${D ? '' : ''}><summary>Výdaje k akci${(d.costs || []).length ? ` · ${(d.costs || []).length} · −${money(costsSum(d))}${D ? ` · čistě zbude ${money(total(d) - costsSum(d))}` : ''}` : ''}</summary>
+      <div class="ilist" data-list="costs" id="rows-cost">${(d.costs || []).map(costEdit).join('')}</div>
+      ${addBtn('costs', 'Přidat výdaj')}
+    </details>
+  </section>
+
+  <section class="card rowcard">
+    <div class="rowhead"><h2>Co je potřeba vědět</h2></div>
+    <div class="infogrid">${INFO.map(([k, l]) => cell(l, F.area('info.' + k, d.info?.[k], 'doplnit', k === 'repertoar' ? need(d.info?.repertoar) : ''), 'inline')).join('')}
+      ${extraInfo.map(([k, l]) => cell(l, F.area(k, d[k], 'doplnit'), 'inline')).join('')}</div>
+  </section>`;
+}
 
 // Cestovné = tam i zpět: km jedna cesta × 2 × sazba.
 const travelFormula = (t) => `tam i zpět ${t.km * 2} km × ${t.rate || 6} Kč${t.hr ? ` + ${fmtDur(t.min * 2)} jízdy × ${t.hr} Kč/h` : ''}`;
@@ -616,12 +756,13 @@ function mapyItem(i) {
   const street = pick('regional.street');
   const num = pick('regional.address');
   const line1 = street ? `${street} ${num}`.trim() : num ? `${part[0] || town} ${num}` : '';
+  const hasNum = !!num;
   const addr = line1 ? [line1, [zipFmt(i.zip), town].filter(Boolean).join(' ')].filter(Boolean).join(', ') : '';
   const isPoi = i.type === 'poi';
   return {
     name: isPoi ? i.name : '', label: i.label || '', town, parts: part,
     text: addr || (isPoi ? [i.name, town].filter(Boolean).join(', ') : i.name + (town && town !== i.name ? ', ' + town : '')),
-    precise: !!line1, lat: i.position?.lat, lon: i.position?.lon, type: i.type,
+    precise: hasNum, lat: i.position?.lat, lon: i.position?.lon, type: i.type, poi: isPoi && norm(i.name) !== norm(town),
   };
 }
 async function mapySuggest(q, limit = 6) {
@@ -645,7 +786,8 @@ async function photonSuggest(q, limit = 6) {
   return (data.features || []).map((f) => {
     const pr = f.properties || {};
     return { name: pr.name && pr.name !== pr.street && pr.name !== (pr.city || pr.town || pr.village) ? pr.name : '', label: '', town: pr.city || pr.town || pr.village || '', parts: [pr.district, pr.locality].filter(Boolean),
-      text: acFormat(pr), precise: !!(pr.street || pr.housenumber), lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], street: pr.street || '' };
+      text: acFormat(pr), precise: !!pr.housenumber, lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], street: pr.street || '',
+      poi: !!(pr.name && pr.name !== pr.street && pr.osm_key !== 'place' && pr.name !== (pr.city || pr.town || pr.village)) };
   });
 }
 const placeSearch = (q, limit) => (mapyKey() && !S.mapyErr ? mapySuggest(q, limit).catch(() => photonSuggest(q, limit)) : photonSuggest(q, limit));
@@ -663,7 +805,7 @@ const NOT_PLACE = /studánk|pramen|hřiště|jez|prodej|potravin|bankomat|zastá
 // Slova, podle kterých poznáme, že jde o druh místa (ne o jméno pořadatele).
 const VENUE_WORD = /kultur|d[uů]m|s[aá]l|statek|sokol|hosp|hostin|restaur|z[aá]mek|zahrad|park|kostel|kaple|obecn|are[aá]l|hotel|penzion|vina[rř]|sklep|klub|divadl|amfit|n[aá]m[eě]st|trh|tr[zž]n|farm|ml[yý]n|stodol|chr[aá]m|kl[aá][sš]ter|hasi[cč]/i;
 // Štítky z mapy, které označují místo, kde se dá hrát.
-const VENUE_OK = /restaura|hostin|hospod|pohostin|kultur|s[aá]l|sokol|z[aá]mek|statek|obecn|spr[aá]vn[ií] [uú]řad|kostel|kaple|hotel|penzion|vina[rř]|sklep|klub|bar|divadl|kino|amfit|are[aá]l|farm|ml[yý]n|stodol|zahrad|park|chr[aá]m|kl[aá][sš]ter|spole[cč]ensk|spolkov|hasi[cč]|historick[aá] budova|trh/i;
+const VENUE_OK = /bazilik|poutn|restaura|hostin|hospod|pohostin|kultur|s[aá]l|sokol|z[aá]mek|statek|obecn|spr[aá]vn[ií] [uú]řad|kostel|kaple|hotel|penzion|vina[rř]|sklep|klub|bar|divadl|kino|amfit|are[aá]l|farm|ml[yý]n|stodol|zahrad|park|chr[aá]m|kl[aá][sš]ter|spole[cč]ensk|spolkov|hasi[cč]|historick[aá] budova|trh/i;
 async function mapyGeocode(q, type, limit) {
   return (await mapyFetch(`${MAPY}geocode?lang=cs&limit=${limit}&type=${type}&query=${encodeURIComponent(q)}&apikey=${encodeURIComponent(mapyKey())}`)).map(mapyItem);
 }
@@ -693,8 +835,8 @@ async function findTowns(tokens) {
 // Návrh adresy, když je u akce jen místo („Utopie Brno“, „Hostěnice kulturní dům“).
 // 1) přesná shoda názvu i obce, 2) podobná místa v obci (sál, hostinec, obecní úřad…), 3) jinak řekne, že nic nenašel, a nabídne hledat jinak.
 async function suggestAddress(e, query) {
-  if (!e || e.address || e.status === 'zruseno') return;
-  const q = (query || S.addrQ[e.id] || e.place || '').trim();
+  if (!e || (e.address && isPreciseAddr(e)) || e.status === 'zruseno') return;
+  const q = (query || S.addrQ[e.id] || e.place || e.address || '').trim();
   if (!q) return;
   const k = e.id + '|' + q + '|' + (useMapy() ? 'mapy' : 'osm');
   if (addrTried.has(k)) return;
@@ -707,14 +849,15 @@ async function suggestAddress(e, query) {
     const words = tokens.map(norm);
     const items = await placeSearch(q, 10);
     let list = items.filter((x) => {
-      if (!x.precise && !x.name) return false;
+      if (!x.precise && !x.poi) return false;
       if (NOT_VENUE.test(x.label) || NOT_PLACE.test(x.label)) return false;
       const town = norm([x.town, ...x.parts].join(' '));
       const rest = norm([x.name, x.label, x.street, x.text].join(' '));
       const townHit = words.filter((w) => town.includes(stem(w)));
       const other = words.filter((w) => !townHit.includes(w));
-      return townHit.length > 0 && (other.length === 0 || other.some((w) => rest.includes(stem(w))));
-    }).slice(0, 4);
+      // Jen obec („Velehrad“) není místo: na to se nabídnou místa v obci níž.
+      return townHit.length > 0 && other.length > 0 && other.some((w) => rest.includes(stem(w)));
+    }).filter((x, i, a) => a.findIndex((y) => y.text === x.text && y.name === x.name) === i).slice(0, 4);
     let mode = 'exact';
     let townName = '';
     let rest = '';
@@ -730,7 +873,7 @@ async function suggestAddress(e, query) {
         const queries = (venueIntent ? [rest, ...restT.filter((w) => w.length >= 4).map((w) => stem(norm(w))), ...VENUES] : [rest]).filter(Boolean).filter((x, i, a) => a.indexOf(x) === i);
         for (const qq of queries) {
           const r = await searchIn(qq, t.text, 8);
-          r.filter((x) => norm([x.town, ...x.parts, x.text].join(' ')).includes(stem(norm(t.word))) && (x.precise || x.name) && !NOT_PLACE.test(x.label) && !NOT_VENUE.test(x.label)
+          r.filter((x) => norm([x.town, ...x.parts, x.text].join(' ')).includes(stem(norm(t.word))) && (x.precise || x.poi) && !NOT_PLACE.test(x.label) && !NOT_VENUE.test(x.label)
             && (venueIntent ? VENUE_OK.test(x.label + ' ' + x.name) : restT.some((w) => norm(x.name).includes(stem(norm(w))))))
             .forEach((x) => { if (!found.some((y) => y.name === x.name && y.text === x.text)) found.push(x); });
           if (found.length >= 5) break;
@@ -807,21 +950,24 @@ function addrCheckHtml(e) {
 }
 
 function addrSugHtml(e) {
-  if (e.address || e.status === 'zruseno' || (!e.place && !S.addrQ[e.id])) return '';
+  if ((e.address && isPreciseAddr(e)) || e.status === 'zruseno' || (!e.place && !e.address && !S.addrQ[e.id])) return '';
   const R = addrTried.get(sugKey(e));
   if (!R || R.hidden) return '';
-  if (R.state === 'busy') return '<div class="sugbox"><span class="small">📍 Hledám místo na mapě…</span></div>';
+  if (R.state === 'busy') return '<div class="sugline small">📍 Hledám místo na mapě…</div>';
   const { list, mode, town, rest, q } = R;
-  const head = mode === 'exact' ? `📍 Na mapě jsem našel${list.length > 1 ? ' (vyberte):' : ':'}`
-    : mode === 'similar' ? `📍 „${esc(rest || q)}“ v obci ${esc(town)} na mapě není. Nemysleli jste některé z míst v obci?`
-    : town ? `📍 „${esc(rest || q)}“ v obci ${esc(town)} na mapě nenašel a nic podobného tam není. Zkuste hledat jinak nebo na internetu.`
-    : `📍 „${esc(q)}“ jsem na mapě nenašel. Zkuste hledat jinak (třeba jen obec, nebo „obecní úřad Hostěnice“) nebo na internetu.`;
+  const open = !!S.sugOpen[e.id];
+  const line = list.length ? `📍 ${list.length === 1 ? 'Našel jsem 1 návrh adresy' : `Našel jsem ${list.length} ${list.length < 5 ? 'návrhy' : 'návrhů'} adresy`}` : '📍 Na mapě jsem nic nenašel';
+  const head = mode === 'exact' ? 'Na mapě jsem našel:'
+    : mode === 'similar' ? (rest ? `„${esc(rest)}“ v obci ${esc(town)} na mapě není. Nemysleli jste některé z míst v obci?` : `„${esc(q)}“ je jen obec. Kde přesně se hraje? Místa v obci:`)
+    : town ? `„${esc(rest || q)}“ v obci ${esc(town)} na mapě není a nic podobného tam není.`
+    : `„${esc(q)}“ jsem na mapě nenašel.`;
   const err = S.mapyErr ? `<span class="tiny err">Mapy.com teď nefungují (chyba ${S.mapyErr}), hledám přes OpenStreetMap. Zkontrolujte klíč v Nastavení.</span>` : '';
-  return `<div class="sugbox"><span class="small">${head}</span>${err}
-    ${list.map((x, i) => `<button class="sugopt" data-a="addr-use" data-v="${i}"><b>${esc(x.name || x.text)}</b>${x.label ? ` <span class="tiny">${esc(x.label)}</span>` : ''}${x.name ? `<br><span class="small">${esc(x.text)}</span>` : ''}</button>`).join('')}
-    <form class="addtask" id="addr-search"><label class="sr-only" for="addr-q">Hledat jinak</label>
-      <input class="in" id="addr-q" value="${esc(q)}" placeholder="např. obecní úřad Hostěnice"><button class="btn btn-sm" type="submit">Hledat jinak</button></form>
-    <div class="row"><button class="btn btn-sm btn-ghost" data-a="addr-no">${list.length ? 'Nic z toho' : 'Zavřít'}</button>${useMapy() ? mapyLogo() : ''}</div></div>`;
+  return `<div class="sugwrap"><button type="button" class="sugline ${list.length ? '' : 'none'}" data-a="sug-toggle" aria-expanded="${open}">${line} <span aria-hidden="true">${open ? '▴' : '▾'}</span></button>
+    ${open ? `<div class="sugpop"><span class="small">${head}</span>${err}
+      ${list.map((x, i) => `<button class="sugopt" data-a="addr-use" data-v="${i}"><b>${esc(x.name || x.text)}</b>${x.label ? ` <span class="tiny">${esc(x.label)}</span>` : ''}${x.name ? `<br><span class="small">${esc(x.text)}</span>` : ''}</button>`).join('')}
+      <form class="addtask" id="addr-search"><label class="sr-only" for="addr-q">Hledat jinak</label>
+        <input class="in" id="addr-q" value="${esc(q)}" placeholder="např. obecní úřad Hostěnice"><button class="btn btn-sm" type="submit">Hledat jinak</button></form>
+      <div class="row"><button class="btn btn-sm btn-ghost" data-a="addr-no">${list.length ? 'Nic z toho' : 'Zavřít'}</button>${useMapy() ? mapyLogo() : ''}</div></div>` : ''}</div>`;
 }
 // Mapy.com vyžadují u výsledků hledání své logo (jejich podmínky).
 const mapyLogo = () => '<a class="mapylogo" href="https://mapy.com/" target="_blank" rel="noopener" title="Hledání: Mapy.com"><img src="https://api.mapy.com/img/api/logo.svg" alt="Mapy.com" height="12"></a>';
@@ -839,133 +985,55 @@ function travelLine(e) {
 }
 
 function viewDetail(e) {
-  if (!e) return S.loaded ? '<p class="empty">Akce nenalezena. <a href="#/akce">Zpět</a></p>' : '<p class="loading">Načítám…</p>';
-  const addr = [e.place, e.address].filter(Boolean).join(', ');
-  const cs = e.contacts?.length ? e.contacts : [{}];
-  const left = isDate(e.date) ? daysTo(e.date) : null;
-  const soon = left === 0 ? 'dnes' : left === 1 ? 'zítra' : left > 1 ? `za ${left} dní` : left < 0 ? 'proběhlo' : '';
-  const fee = e.fee || {};
-  const tot = total(e);
+  if (!e) return S.loaded ? '<p class="empty">Akce nenalezena. <a href="#/prehled">Zpět</a></p>' : '<p class="loading">Načítám…</p>';
+  const F = FB('detail');
   const tasks = activeTasks(e);
   const g = gaps(e);
   const lv = level(e);
-  const critList = g.crit.filter((x) => x !== 'kolize termínu');
-  const softList = lv === 'crit' ? g.soft : [...critList, ...g.soft];
+  const crit = g.crit.filter((x) => x !== 'kolize termínu');
+  const soft = lv === 'crit' ? g.soft : [...crit, ...g.soft];
   const hist = (e.history || []).slice().sort((a, b) => (b.at || '').localeCompare(a.at || ''));
   const mails = (e.emails || []).slice().sort((a, b) => (b.at || '').localeCompare(a.at || ''));
   const z = e.status === 'zruseno';
-  const need = (ok) => (ok ? '' : 'need');
-
   return `
-  <div class="row"><a class="btn btn-icon" href="#/akce" aria-label="Zpět">${icon('back')}</a>
-    <a class="btn btn-sm" href="#/email?akce=${e.id}">${icon('mail', 15)} Vložit e-mail</a></div>
+  <div class="row"><a class="btn btn-icon" href="#/prehled" aria-label="Zpět na přehled">${icon('back')}</a>
+    <div class="btn-row tight"><a class="btn btn-sm" href="#/email?akce=${e.id}">${icon('mail', 15)} Vložit e-mail</a>
+    <button class="btn btn-sm" data-a="web-lookup">🔎 Vyhledat (1 Kč)</button></div></div>
 
   <section class="card hero">
-    <div class="hero-top">
-      <div class="stack" style="gap:6px;min-width:0;flex:1">
-        ${ixa('title', e.title, 'Název akce', 'h1' + (z ? ' strike' : ''))}
-        <div class="tags">
-          ${ixs('type', TYPES.map((t) => [t, typeMeta(t).emo + ' ' + t]), e.type || 'Jiné', 'Typ akce', 'chipsel')}
-          <select class="ix chipsel ${(STATUS[e.status] || STATUS.poptavka).cls}" data-c="status" aria-label="Stav">${Object.entries(STATUS).map(([k, s2]) => `<option value="${k}" ${k === e.status ? 'selected' : ''}>${s2.label}</option>`).join('')}</select>
-          ${ixs('source', [['', 'Odkud přišla?'], ...Object.entries(SOURCES)], e.source || '', 'Odkud přišla', 'chipsel')}
-          ${fee.zalohaPaid ? '<span class="badge s-zaplaceno">✓ Záloha</span>' : ''}
-        </div>
-      </div>
+    ${F.area('title', e.title, 'Název akce', 'h1' + (z ? ' strike' : ''))}
+    <div class="tags">
+      ${F.select('type', TYPES.map((t) => [t, typeMeta(t).emo + ' ' + t]), e.type || 'Jiné', 'Typ akce', 'chipsel')}
+      <select class="ix chipsel ${(STATUS[e.status] || STATUS.poptavka).cls}" data-c="status" aria-label="Stav">${Object.entries(STATUS).map(([k, s2]) => `<option value="${k}" ${k === e.status ? 'selected' : ''}>${s2.label}</option>`).join('')}</select>
+      ${F.select('source', [['', 'Odkud přišla?'], ...Object.entries(SOURCES)], e.source || '', 'Odkud přišla', 'chipsel')}
+      ${e.fee?.zalohaPaid ? '<span class="badge s-zaplaceno">✓ Záloha</span>' : ''}
     </div>
-    ${lv === 'crit' && critList.length ? `<div class="warnbox"><strong>Urgentně doplnit:</strong><ul>${critList.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
-    ${softList.length ? `<div class="notebox"><strong>${lv === 'crit' ? 'Ještě doplnit:' : 'Doplnit:'}</strong><ul>${softList.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
-    ${(critList.some((x) => /adresa|kontakt/.test(x)) || g.soft.length) && (e.place || e.title) ? `<div class="row" style="justify-content:flex-start"><button class="btn btn-sm" data-a="web-lookup">🔎 Dohledat na internetu</button>
-      <span class="tiny">adresa a kontakt na pořadatele · stojí asi 1 Kč z kreditu Claude</span></div>` : ''}
-    <div id="web-out">${webHtml()}</div>
+    ${lv === 'crit' && crit.length || soft.length ? `<div class="issues">
+      ${lv === 'crit' && crit.length ? `<span class="t-red">${ICON_WARN} <b>Urgentně:</b> ${esc(crit.join(' · '))}</span>` : ''}
+      ${soft.length ? `<span class="t-yellow">${ICON_ASK} <b>Doplnit:</b> ${esc(soft.join(' · '))}</span>` : ''}</div>` : ''}
     ${!z ? clashHtml(clashes(e.date, e.id)) : ''}
-    <div class="facts">
-      <div class="fact">
-        <span class="lbl">Kontakt</span>
-        <div class="ilist" data-list="contacts">${cs.map(contactEdit).join('')}</div>
-        <button type="button" class="btn btn-sm btn-ghost addrow" data-a="row-add" data-v="contacts">${icon('plus', 14)} Další kontakt</button>
-      </div>
-      <div class="fact">
-        <span class="lbl">Kde</span>
-        ${lineField('Místo:', ix('place', e.place, 'obec nebo název místa', 'text', need(e.place || e.address)))}
-        ${lineField('Adresa:', ix('address', e.address, 'začněte psát, aplikace napoví', 'text', need(e.address), 'data-ac="addr" autocomplete="off"'))}
-        ${!e.address ? `<span class="miss small">${e.place ? 'Přesná adresa chybí' : 'Adresa chybí'}</span>` : ''}
-        <div id="addr-sug">${addrSugHtml(e)}</div>
-        <div id="addr-check">${addrCheckHtml(e)}</div>
-        <div id="travel-line">${travelLine(e)}</div>
-        <div class="btn-row tight">
-          ${addr ? `<a class="btn btn-sm" href="${mapsDir(addr, e.geo)}" target="_blank" rel="noopener">${ICON_MAP} Google Maps</a>` : ''}
-          ${isDate(e.date) && !z ? `<a class="btn btn-sm" href="${esc(gcalLink(e))}" target="_blank" rel="noopener" data-a="gcal">${ICON_CAL} Google Kalendář</a>` : ''}
-        </div>
-      </div>
-      <div class="fact">
-        <span class="lbl">Kdy${soon && !z ? ` · <span style="color:var(--accent)">${soon}</span>` : ''}</span>
-        ${lineField('Datum:', ix('date', e.date, 'datum', 'date', need(isDate(e.date))))}
-        ${lineField('Na místě:', ix('arrive', e.arrive, '', 'time', need(e.arrive || e.start)))}
-        ${lineField('Hraní od:', ix('start', e.start, '', 'time'))}
-        ${lineField('Hraní do:', ix('end', e.end, '', 'time'))}
-        ${lineField('Odjezd:', ix('departure', e.departure, '', 'time'))}
-        ${(e.dateHistory || []).map((h) => `<span class="oldterm"><s>${esc(fmtDate(h.date))}${h.start ? ' ' + esc(h.start) : ''}</s> · ${esc(h.reason || 'bez udání důvodu')}</span>`).join('')}
-      </div>
-    </div>
+    <div id="web-out">${webHtml()}</div>
   </section>
 
-  <div class="dgrid"><div class="dcol">
-  <section class="card"><h2>Harmonogram</h2>
-    <div class="ilist" data-list="schedule">${(e.schedule?.length ? e.schedule : [{}]).map(planEdit).join('')}</div>
-    <button type="button" class="btn btn-sm btn-ghost addrow" data-a="row-add" data-v="schedule">${icon('plus', 14)} Přidat řádek</button>
-  </section>
+  ${eventRows(e, 'detail')}
 
-  <section class="card"><h2>Co je potřeba vědět</h2>
-    <div class="ilines">${INFO.map(([k, l]) => lineField(l + ':', ixa('info.' + k, e.info?.[k], 'doplnit', k === 'repertoar' ? need(e.info?.repertoar) : ''), '', 'wide')).join('')}</div>
-  </section>
-
-  <section class="card"><h2>Místo</h2>
-    ${addr ? `<iframe class="map" title="Mapa" loading="lazy" referrerpolicy="no-referrer-when-downgrade" src="${mapsEmbed(e.address || e.place)}"></iframe>` : ''}
-    <div class="ilines">
-      ${lineField('Kde hraje:', ixa('spot', e.spot, 'doplnit'), '', 'wide')}
-      ${lineField('Parkování:', ixa('parking', e.parking, 'doplnit'), '', 'wide')}
-      ${lineField('Plán B:', ixa('planB', e.planB, 'doplnit'), '', 'wide')}
-    </div>
-  </section>
-  </div><div class="dcol">
-
-  <section class="card"><div class="row"><h2>Co je potřeba vyřídit</h2>${tasks.length ? `<span class="tiny">${tasksDone(e)} z ${tasks.length}</span>` : ''}</div>
-    <div class="tasks">${tasks.map((t) => `<button class="task" data-a="task" data-v="${t.i}" aria-pressed="${!!t.done}"><span class="box">${icon('check', 14)}</span><span>${esc(t.label)}</span></button>`).join('')}</div>
+  <section class="card rowcard"><div class="rowhead"><h2>Co je potřeba vyřídit</h2>${tasks.length ? `<span class="tiny">${tasksDone(e)} z ${tasks.length}</span>` : ''}</div>
+    <div class="tasks two">${tasks.map((t) => `<button class="task" data-a="task" data-v="${t.i}" aria-pressed="${!!t.done}"><span class="box">${icon('check', 14)}</span><span>${esc(t.label)}</span></button>`).join('')}</div>
     <form class="addtask" id="task-add"><label class="sr-only" for="new-task">Nový úkol</label>
-      <input class="in" id="new-task" placeholder="Přidat úkol…"><button class="btn" type="submit">Přidat</button></form>
+      <input class="in" id="new-task" placeholder="Přidat úkol…"><button class="btn btn-sm" type="submit">Přidat</button></form>
   </section>
 
-  <section class="card"><h2>Peníze</h2>
-    <div class="money"><label for="m-hon">Honorář</label><span class="mval">${ix('fee.honorar', fee.honorar, 'doplnit', 'text', 'num ' + need(num(fee.honorar)), 'inputmode="decimal" id="m-hon"')}<span>Kč</span></span></div>
-    <div class="money"><label for="m-ces">Cestovné${e.travel?.km ? ` <span class="tiny">(${esc(travelFormula(e.travel))}${e.travel.approx ? ', orientačně' : ''})</span>` : ''}</label>
-      <span class="mval">${ix('fee.cestovne', fee.cestovne, '0', 'text', 'num', 'inputmode="decimal" id="m-ces"')}<span>Kč</span></span></div>
-    <div class="money total"><span>Celkem</span><span>${money(tot)}</span></div>
-    <div class="money"><label for="m-zr">Záloha</label>${ixs('fee.zalohaRequired', [['', 'zatím nevíme'], ['ano', 'ano, posílá se'], ['ne', 'neposílá se']], fee.zalohaRequired || '', 'Záloha', 'right')}</div>
-    ${fee.zalohaRequired !== 'ne' ? `<div class="money"><label for="m-zal">Výše zálohy</label><span class="mval">${ix('fee.zaloha', fee.zaloha, '0', 'text', 'num', 'inputmode="decimal" id="m-zal"')}<span>Kč</span></span></div>
-      ${num(fee.zaloha) || fee.zalohaRequired === 'ano' ? `<label class="check"><input type="checkbox" data-c="zaloha" ${fee.zalohaPaid ? 'checked' : ''}> Záloha přijata</label>` : ''}` : ''}
-    <div class="money"><span>Zbývá přijmout</span><strong>${money(tot - paid(e))}</strong></div>
-    <div class="money"><span>Způsob platby</span>${ixs('fee.method', Object.entries(PAY), fee.method || 'faktura', 'Způsob platby', 'right')}</div>
-    <div class="money"><label for="m-inv">Číslo faktury</label><span class="mval">${ix('fee.invoice', fee.invoice, 'doplnit', 'text', 'num', 'id="m-inv"')}</span></div>
-    ${ONSITE.includes(fee.method) ? `<label class="check"><input type="checkbox" data-c="eet" ${fee.eet ? 'checked' : ''}> Zaevidováno v EET</label>` : ''}
-    <h3>Výdaje k akci</h3>
-    <div class="ilist" data-list="costs">${(e.costs || []).map(costEdit).join('')}</div>
-    <button type="button" class="btn btn-sm btn-ghost addrow" data-a="row-add" data-v="costs">${icon('plus', 14)} Přidat výdaj</button>
-    ${(e.costs || []).length ? `<div class="money total"><span>Čistě zbude</span><span>${money(tot - costsSum(e))}</span></div>` : ''}
-    ${fee.paidAt ? `<span class="tiny">Zaplaceno ${esc(fmtDate(fee.paidAt))}</span>` : ''}
-    ${e.status !== 'zaplaceno' && !z && tot ? '<button class="btn" data-a="paid">Označit jako zaplaceno</button>' : ''}
-  </section>
+  <section class="card rowcard"><label class="rowhead" for="notes"><h2>Poznámky</h2></label>
+    <textarea id="notes" class="in" rows="3">${esc(e.notes)}</textarea></section>
 
-  <section class="card"><h2>Dokumenty</h2>
+  <details class="card fold"><summary><h2>Dokumenty</h2><span class="tiny">${(e.docs || []).length}</span></summary>
     ${(e.docs || []).map((d, i) => `<div class="row" style="flex-wrap:nowrap">
       <a href="${esc(d.url)}" target="_blank" rel="noopener" style="flex:1;min-width:0;overflow-wrap:break-word;font-weight:700">${esc(d.name)}</a>
       <button class="btn btn-icon btn-danger" data-a="doc-del" data-v="${i}" aria-label="Odebrat ${esc(d.name)}">${icon('trash', 16)}</button></div>`).join('')}
     <div class="grid2"><div class="field"><label class="lbl" for="doc-name">Název</label><input class="in" id="doc-name" placeholder="Smlouva, noty…"></div>
       <div class="field"><label class="lbl" for="doc-url">Odkaz (Google Disk)</label><input class="in" id="doc-url" type="url" placeholder="https://drive.google.com/…"></div></div>
-    <button class="btn" data-a="doc-add">Přidat dokument</button>
-  </section>
-
-  <section class="card"><label class="lbl" for="notes" style="font-size:17px;color:var(--ink);font-weight:800">Poznámky</label>
-    <textarea id="notes" class="in" rows="4">${esc(e.notes)}</textarea></section>
+    <button class="btn btn-sm" data-a="doc-add">Přidat dokument</button>
+  </details>
 
   <details class="card fold"><summary><h2>E-maily</h2><span class="tiny">${mails.length}</span></summary>
     ${mails.length ? mails.map((m) => `<details class="mail"><summary>${esc(m.summary || 'E-mail')}<span class="tiny">vloženo ${esc(fmtWhen(m.at))}${m.by ? ' · ' + esc(m.by) : ''}</span></summary><pre>${esc(m.text)}</pre></details>`).join('')
@@ -979,8 +1047,7 @@ function viewDetail(e) {
       ${(h.changes || []).map((c) => `<div class="ch">${esc(c.label)}: ${c.from && c.from !== '—' ? `<s>${esc(c.from)}</s> → ` : ''}${esc(c.to)}</div>`).join('')}
     </li>`).join('')}</ol>` : '<p class="small muted">Zatím beze změn.</p>'}
   </details>
-  <button class="btn btn-ghost btn-sm" data-a="delete" style="align-self:flex-start;color:var(--bad)">${icon('trash', 15)} Smazat akci</button>
-  </div></div>`;
+  <button class="btn btn-ghost btn-sm" data-a="delete" style="align-self:flex-start;color:var(--bad)">${icon('trash', 15)} Smazat akci</button>`;
 }
 
 const LABELS = Object.fromEntries(FIELDS);
@@ -992,6 +1059,15 @@ async function saveField(el) {
   if (!e) return;
   const path = el.dataset.f;
   const raw = el.value;
+  if (path === 'fee.honorar') {
+    const free = FREE_RE.test(raw);
+    const val = free ? 0 : raw.trim() === '' ? '' : num(raw);
+    if (free === isFree(e) && String(val) === String(e.fee?.honorar ?? '')) return;
+    el.dataset.v = raw;
+    await updateDoc(evRef(e.id), { 'fee.honorar': val, 'fee.free': free, updatedAt: serverTimestamp(),
+      history: arrayUnion(histEntry('ručně', [{ label: 'Honorář', from: isFree(e) ? 'zdarma' : disp('fee.honorar', e.fee?.honorar), to: free ? 'zdarma' : disp('fee.honorar', val) }])) });
+    return;
+  }
   const v = MONEY_KEYS.includes(path) ? (raw.trim() === '' ? '' : num(raw)) : raw.trim();
   const old = getPath(e, path) ?? '';
   if (String(old) === String(v)) return;
@@ -1009,6 +1085,7 @@ async function saveField(el) {
   if (path === 'address' || path === 'place') {
     const geo = el.dataset.geoFor === raw && el.dataset.lat ? { lat: +el.dataset.lat, lon: +el.dataset.lon } : null;
     if (path === 'address' || !e.address) { upd.geo = geo; upd.geoCheck = null; }
+    if (path === 'address') upd.addrPoi = !!(geo && el.dataset.poiFor === raw);
     S.travelErr[e.id] = '';
   }
   upd.history = arrayUnion(histEntry('ručně', [{ label: LABELS[path] || path, from: disp(path, old), to: disp(path, v) }], summary));
@@ -1110,16 +1187,27 @@ function acShow(el, items) {
   const ul = document.createElement('ul');
   ul.className = 'ac-list';
   ul.setAttribute('role', 'listbox');
-  ul.innerHTML = items.map((x, i) => `<li role="option"><button type="button" data-i="${i}">${icon('pin', 14)}<span>${x.name ? `<b>${esc(x.name)}</b>${x.label ? ` <span class="tiny">${esc(x.label)}</span>` : ''}<br>` : ''}${esc(x.text)}</span></button></li>`).join('')
+  ul.innerHTML = items.map((x, i) => `<li role="option"><button type="button" data-i="${i}">${icon('pin', 14)}<span>${x.name ? `<b>${esc(x.name)}</b>${x.label ? ` <span class="tiny">${esc(x.label)}</span>` : ''}<br>` : ''}${esc(x.text)}${!x.precise && !x.poi ? ' <span class="tiny t-yellow">jen obec / ulice bez čísla</span>' : ''}</span></button></li>`).join('')
     + (mapyKey() ? `<li class="ac-foot">${mapyLogo()}</li>` : '');
   ul.addEventListener('pointerdown', (ev) => ev.preventDefault());
   ul.addEventListener('click', (ev) => {
     const b = ev.target.closest('button');
     if (!b) return;
     const x = items[+b.dataset.i];
+    acClose();
+    // Samotná obec není adresa: dá se do pole Místo a adresa zůstane prázdná.
+    if (!x.precise && !x.poi && x.type !== 'regional.street' && !x.street) {
+      const root = el.closest('[data-ev], form') || document;
+      const pl = root.querySelector('[data-f="place"], [name="place"]');
+      el.value = el.dataset.v || '';
+      if (pl && !pl.value.trim()) { pl.value = x.text; if (pl.dataset.f) saveField(pl); }
+      toast('To je jen obec, dal jsem ji do pole Místo. Přesná adresa zůstává k doplnění.');
+      el.blur();
+      return;
+    }
     el.value = x.text;
     el.dataset.lat = x.lat; el.dataset.lon = x.lon; el.dataset.geoFor = x.text;
-    acClose();
+    el.dataset.poiFor = x.poi ? x.text : '';
     el.blur();
   });
   el.parentElement.style.position = 'relative';
@@ -1134,21 +1222,12 @@ const inp = (name, label, v, type = 'text', extra = '') =>
 const sel = (name, label, opts, v) =>
   `<div class="field"><label class="lbl" for="f-${name}">${label}</label><select class="in" id="f-${name}" name="${name}">
   ${opts.map(([k, l]) => `<option value="${esc(k)}" ${k === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`;
-// Pole formuláře Nové akce ve stejném stylu jako detail.
-const fx = (name, v, ph = '', type = 'text', cls = '', extra = '') =>
-  `<input class="ix ${cls}" id="f-${name}" name="${name}" type="${type}" value="${esc(v ?? '')}" placeholder="${esc(ph)}" ${extra}>`;
-const fxa = (name, v, ph = '', cls = '') =>
-  `<textarea class="ix auto ${cls}" id="f-${name}" name="${name}" rows="1" placeholder="${esc(ph)}">${esc(v ?? '')}</textarea>`;
-const fxs = (name, opts, v, label, cls = '') =>
-  `<select class="ix ${cls}" id="f-${name}" name="${name}" aria-label="${esc(label)}">${opts.map(([k, l]) => `<option value="${esc(k)}" ${k === (v ?? '') ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
-const frow = (label, name, input, cls = '') => `<div class="il ${cls}"><label for="f-${name}">${label}</label>${input}</div>`;
-const addBtn = (list, label) => `<button type="button" class="btn btn-sm btn-ghost addrow" data-a="row-add" data-v="${list}">${icon('plus', 14)} ${label}</button>`;
 
 function viewEdit(e, r) {
   const isNew = r.name === 'nova';
   if (!isNew && !e) return S.loaded ? '<p class="empty">Akce nenalezena.</p>' : '<p class="loading">Načítám…</p>';
   const d = e || { status: 'poptavka', type: 'Svatba', date: r.qs.get('date') || '', contacts: [{}], schedule: [], info: {}, fee: { method: 'faktura' } };
-  const fee = d.fee || {};
+  const F = FB('form');
   const back = isNew ? '#/prehled' : '#/akce/' + e.id;
   return `<div class="formbar"><a class="btn btn-icon" href="${back}" aria-label="Zpět">${icon('back')}</a>
     <h1>${isNew ? 'Nová akce' : 'Upravit akci'}</h1>
@@ -1163,60 +1242,22 @@ function viewEdit(e, r) {
     <button type="button" class="btn btn-primary" data-a="process-new">Vyplnit z e-mailu</button>
     <div id="quick-out"></div>
   </section>` : ''}
-  <form id="edit" class="stack" style="gap:16px" data-id="${isNew ? '' : e.id}">
+  <form id="edit" class="stack" style="gap:12px" data-id="${isNew ? '' : e.id}">
     <section class="card hero">
-      ${fxa('title', d.title, 'Název akce, např. Svatba – Petra & Jakub', 'h1')}
+      ${F.area('title', d.title, 'Název akce, např. Svatba – Petra & Jakub', 'h1')}
       <div class="tags">
-        ${fxs('type', TYPES.map((t) => [t, typeMeta(t).emo + ' ' + t]), d.type || 'Jiné', 'Typ akce', 'chipsel')}
-        ${fxs('status', Object.entries(STATUS).map(([k, s2]) => [k, s2.label]), d.status, 'Stav', 'chipsel')}
-        ${fxs('source', [['', 'Odkud přišla?'], ...Object.entries(SOURCES)], d.source || '', 'Odkud přišla', 'chipsel')}
+        ${F.select('type', TYPES.map((t) => [t, typeMeta(t).emo + ' ' + t]), d.type || 'Jiné', 'Typ akce', 'chipsel')}
+        ${F.select('status', Object.entries(STATUS).map(([k, s2]) => [k, s2.label]), d.status, 'Stav', 'chipsel')}
+        ${F.select('source', [['', 'Odkud přišla?'], ...Object.entries(SOURCES)], d.source || '', 'Odkud přišla', 'chipsel')}
       </div>
-      <div id="clash">${clashHtml(clashes(d.date, e?.id))}</div>
       ${isNew ? '' : `<div class="reason" id="reason" hidden>
         <div class="field"><label class="lbl" for="f-reason">Proč se mění termín? (původní termín zůstane přeškrtnutý v historii)</label>
         <input class="in" id="f-reason" name="reason" placeholder="např. klient přesunul obřad kvůli matrice"></div></div>`}
-      <div class="facts">
-        <div class="fact"><span class="lbl">Kontakt</span>
-          <div class="ilist" data-list="contacts" id="rows-contact">${(d.contacts?.length ? d.contacts : [{}]).map(contactEdit).join('')}</div>
-          ${addBtn('contacts', 'Další kontakt')}</div>
-        <div class="fact"><span class="lbl">Kde</span>
-          ${frow('Místo:', 'place', fx('place', d.place, 'obec nebo název místa'))}
-          ${frow('Adresa:', 'address', fx('address', d.address, 'začněte psát, aplikace napoví', 'text', '', 'data-ac="addr" autocomplete="off"'))}
-          <input type="hidden" name="travelKm" value="${esc(d.travel?.km ?? '')}"><input type="hidden" name="travelMin" value="${esc(d.travel?.min ?? '')}"><input type="hidden" name="travelRate" value="${esc(d.travel?.rate ?? '')}"><input type="hidden" name="travelHr" value="${esc(d.travel?.hr ?? '')}">
-          <span class="small" id="travel-out">${d.travel?.km ? '🚗 ' + travelText(d.travel) : ''}</span>
-          <button type="button" class="btn btn-sm" data-a="travel-form" style="align-self:flex-start">Spočítat cestovné</button></div>
-        <div class="fact"><span class="lbl">Kdy</span>
-          ${frow('Datum:', 'date', fx('date', d.date, '', 'date'))}
-          ${frow('Na místě:', 'arrive', fx('arrive', d.arrive, '', 'time'))}
-          ${frow('Hraní od:', 'start', fx('start', d.start, '', 'time'))}
-          ${frow('Hraní do:', 'end', fx('end', d.end, '', 'time'))}
-          ${frow('Odjezd:', 'departure', fx('departure', d.departure, '', 'time'))}</div>
-      </div>
     </section>
-    <div class="dgrid"><div class="dcol">
-      <section class="card"><h2>Harmonogram</h2>
-        <div class="ilist" data-list="schedule" id="rows-plan">${(d.schedule?.length ? d.schedule : [{}]).map(planEdit).join('')}</div>
-        ${addBtn('schedule', 'Přidat řádek')}</section>
-      <section class="card"><h2>Co je potřeba vědět</h2>
-        <div class="ilines">${INFO.map(([k, l]) => frow(l + ':', 'info.' + k, fxa('info.' + k, d.info?.[k], 'doplnit'), 'wide')).join('')}
-        ${frow('Kde hraje:', 'spot', fxa('spot', d.spot, 'doplnit'), 'wide')}
-        ${frow('Parkování:', 'parking', fxa('parking', d.parking, 'doplnit'), 'wide')}
-        ${frow('Plán B:', 'planB', fxa('planB', d.planB, 'doplnit'), 'wide')}</div></section>
-    </div><div class="dcol">
-      <section class="card"><h2>Peníze</h2>
-        <div class="money"><label for="f-fee.honorar">Honorář</label><span class="mval">${fx('fee.honorar', fee.honorar, 'doplnit', 'text', 'num', 'inputmode="decimal"')}<span>Kč</span></span></div>
-        <div class="money"><label for="f-fee.cestovne">Cestovné <span class="tiny">(tam i zpět)</span></label><span class="mval">${fx('fee.cestovne', fee.cestovne, '0', 'text', 'num', 'inputmode="decimal"')}<span>Kč</span></span></div>
-        <div class="money"><label for="f-fee.zalohaRequired">Záloha</label>${fxs('fee.zalohaRequired', [['', 'zatím nevíme'], ['ano', 'ano, posílá se'], ['ne', 'neposílá se']], fee.zalohaRequired || '', 'Záloha', 'right')}</div>
-        <div class="money"><label for="f-fee.zaloha">Výše zálohy</label><span class="mval">${fx('fee.zaloha', fee.zaloha, '0', 'text', 'num', 'inputmode="decimal"')}<span>Kč</span></span></div>
-        <div class="money"><label for="f-fee.method">Způsob platby</label>${fxs('fee.method', Object.entries(PAY), fee.method || 'faktura', 'Způsob platby', 'right')}</div>
-        <div class="money"><label for="f-fee.invoice">Číslo faktury</label><span class="mval">${fx('fee.invoice', fee.invoice, 'doplnit', 'text', 'num')}</span></div>
-        <h3>Výdaje k akci</h3>
-        <div class="ilist" data-list="costs" id="rows-cost">${(d.costs || []).map(costEdit).join('')}</div>
-        ${addBtn('costs', 'Přidat výdaj')}</section>
-      <section class="card"><label class="lbl" for="f-notes" style="font-size:17px;color:var(--ink);font-weight:800">Poznámky</label>
-        <textarea class="in" id="f-notes" name="notes" rows="3">${esc(d.notes)}</textarea></section>
-      ${isNew ? '' : `<button type="button" class="btn btn-ghost btn-sm" data-a="delete" style="align-self:flex-start;color:var(--bad)">${icon('trash', 15)} Smazat akci</button>`}
-    </div></div>
+    ${eventRows(d, 'form')}
+    <section class="card rowcard"><label class="rowhead" for="f-notes"><h2>Poznámky</h2></label>
+      <textarea class="in" id="f-notes" name="notes" rows="3">${esc(d.notes)}</textarea></section>
+    ${isNew ? '' : `<button type="button" class="btn btn-ghost btn-sm" data-a="delete" style="align-self:flex-start;color:var(--bad)">${icon('trash', 15)} Smazat akci</button>`}
   </form></div>`;
 }
 
@@ -1225,15 +1266,17 @@ function readForm(f) {
   const g = (k) => String(fd.get(k) ?? '').trim();
   const o = { fee: {}, info: {} };
   FIELDS.forEach(([k]) => setPath(o, k, MONEY_KEYS.includes(k) ? (g(k) === '' ? '' : num(g(k))) : g(k)));
+  o.fee.free = FREE_RE.test(g('fee.honorar'));
+  if (o.fee.free) o.fee.honorar = 0;
   o.title = o.title || 'Akce';
   const adEl = f.querySelector('[name=address]');
-  if (adEl?.dataset.lat && adEl.dataset.geoFor === adEl.value) o.geo = { lat: +adEl.dataset.lat, lon: +adEl.dataset.lon };
+  if (adEl?.dataset.lat && adEl.dataset.geoFor === adEl.value) { o.geo = { lat: +adEl.dataset.lat, lon: +adEl.dataset.lon }; o.addrPoi = adEl.dataset.poiFor === adEl.value; }
   if (num(g('travelKm'))) { o.travel = { km: num(g('travelKm')), min: num(g('travelMin')), rate: num(g('travelRate')), hr: num(g('travelHr')) }; o.travel.cost = travelCost(o.travel); }
   o.notes = g('notes');
   const rv = (row) => Object.fromEntries([...row.querySelectorAll('[data-k]')].map((x) => [x.dataset.k, x.value.trim()]));
   o.contacts = [...f.querySelectorAll('.contact')].map(rv).filter((c) => c.name || c.phone || c.email || c.social);
   o.costs = [...f.querySelectorAll('.cost')].map(rv).filter((c) => c.label || c.amount).map((c) => ({ label: c.label, amount: num(c.amount) }));
-  o.schedule = [...f.querySelectorAll('.plan')].map(rv).filter((s) => s.time || s.what).sort((a, b) => a.time.localeCompare(b.time));
+  o.schedule = [...f.querySelectorAll('.plan')].map(rv).filter((s) => s.time || s.what).sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
   return { data: o, reason: g('reason') };
 }
 
@@ -1329,10 +1372,10 @@ Odpověz POUZE platným JSON bez markdownu:
  "pole": { klíče jen pro údaje, které e-mail uvádí nebo mění (u nové akce "source": ${Object.keys(SOURCES).join('|')}, výchozí email):
    "title","type"(${TYPES.join('|')}),"status"(poptavka|potvrzeno|ceka|zaplaceno|zruseno),
    "date"(YYYY-MM-DD),"arrive"(HH:MM, kdy má být hudebnice na místě),"start"(začátek hraní),"end","departure"(HH:MM),"place","address","spot","parking","planB",
-   "fee.honorar","fee.cestovne","fee.zaloha"(čísla v Kč),"fee.method"(faktura|prevod|hotove|qr),"fee.invoice","fee.zalohaRequired"(ano|ne: jen pokud e-mail říká, zda se platí záloha),
+   "fee.honorar","fee.cestovne","fee.zaloha"(čísla v Kč),"fee.free"(true, když se hraje zdarma, pak "fee.honorar": 0),"fee.method"(faktura|prevod|hotove|qr),"fee.invoice","fee.zalohaRequired"(ano|ne: jen pokud e-mail říká, zda se platí záloha),
    ${INFO.map(([k]) => `"info.${k}"`).join(',')} },
- "kontakty": [ { "name","role","phone","email" } ] jen nové nebo změněné osoby,
- "harmonogram": [ { "time":"HH:MM","what","music" } ] celý aktuální harmonogram, pokud ho e-mail obsahuje, jinak null,
+ "kontakty": [ { "name","role","phone","email" } ] jen nové nebo změněné osoby; telefon je nejdůležitější, hledej ho i v podpisu e-mailu,
+ "harmonogram": [ { "time":"HH:MM","what","music" } ] celý aktuální harmonogram; sestav ho i z volně napsaných časů („obřad ve 14, hrát od půl druhé, pak raut“), jinak null,
  "poznamka": "důležitá přání a domluvy, které nepatří do polí, nebo null",
  "zmenaTerminu": { "duvod": "proč se termín mění" } nebo null,
  "ukolySplnene": ["názvy úkolů ze seznamu úkolů akce, které e-mail potvrzuje jako hotové"]
@@ -1340,6 +1383,7 @@ Odpověz POUZE platným JSON bez markdownu:
 U "uprava" uveď v "pole" jen to, co se oproti aktuálním údajům akce mění. Nic si nevymýšlej. Rok doplň podle kontextu, dnes je ${today()}.
 Do "info.repertoar" napiš, co se má hrát (skladby, styl, přání). Do "fee.honorar" domluvenou cenu za hraní.
 Stav: poptávka bez potvrzení = poptavka, potvrzený termín = potvrzeno, zrušení akce klientem = zruseno.
+Časy: když si časy v e-mailu odporují nebo nedávají smysl (příjezd po začátku, konec před začátkem), napiš to do "poznamka" (začni „Pozor, časy:“).
 Adresa: když ji klient v e-mailu napíše, dej ji do "address" přesně tak, jak ji napsal (ulice, číslo, obec, PSČ), nic nedomýšlej a nevyhledávej jinou. Když je adresa neúplná, nejasná nebo si odporuje s místem či obcí v e-mailu, napiš to výslovně do "poznamka" (začni slovy „Pozor, adresa:“).`;
 
 async function apiKey() {
@@ -1432,7 +1476,7 @@ async function webLookup(btn) {
     out.innerHTML = `<p class="small err">Hledání se nepovedlo: ${esc(err.message)}</p>`;
   } finally {
     btn.disabled = false;
-    btn.textContent = '🔎 Dohledat na internetu';
+    btn.textContent = '🔎 Vyhledat (1 Kč)';
   }
 }
 
@@ -1531,6 +1575,7 @@ async function quickFill(btn) {
         if (!nt.value.includes(r.value)) { nt.value = [nt.value, r.value].filter(Boolean).join('\n'); mark(nt); }
       }
     });
+    if (rows.some((r) => r.key === 'fee.free')) { const h = f.elements['fee.honorar']; if (!h.value || h.dataset.ai || h.value === '0') { h.value = 'zdarma'; mark(h); } }
     S.quick = { text, summary: R.shrnuti || '' };
     const c = document.getElementById('clash');
     if (c) c.innerHTML = clashHtml(clashes(f.date.value));
@@ -1556,6 +1601,7 @@ function buildRows(base, R) {
     if (k === 'fee.zalohaRequired' && !['ano', 'ne'].includes(v)) return;
     if (k === 'status' && !STATUS[v]) return;
     if (k === 'fee.method' && !PAY[v]) return;
+    if (k === 'fee.free') { v = !!v; if (!v) return; }
     if (MONEY_KEYS.includes(k)) v = num(v);
     const old = getPath(base, k) ?? '';
     if (String(old) === String(v)) return;
@@ -1965,10 +2011,9 @@ document.addEventListener('click', async (ev) => {
       }
     }
     if (a === 'logout') { await signOut(auth); location.hash = '#/prehled'; }
-    if (a === 'filter') { S.filter = el.dataset.v; render(true); }
     if (a === 'ov') { S.ov = S.ov === el.dataset.v ? '' : el.dataset.v; S.ovDay = ''; render(true); }
     if (a === 'ovday') { S.ovDay = S.ovDay === el.dataset.v ? '' : el.dataset.v; S.ov = ''; render(true); }
-    if (a === 'ov-clear') { S.ov = ''; S.ovDay = ''; render(true); }
+    if (a === 'ov-clear') { S.ov = ''; S.ovDay = ''; S.search = ''; render(true); }
     if (a === 'year') { S.year = (S.year || +today().slice(0, 4)) + +el.dataset.v; render(true); }
     if (a === 'row-add') {
       const box = el.parentElement.querySelector(`[data-list="${el.dataset.v}"]`);
@@ -2063,15 +2108,29 @@ document.addEventListener('click', async (ev) => {
         else out.innerHTML = `<span class="err">Nefunguje (chyba ${res.status}${d.message ? ': ' + esc(d.message) : ''}). ${res.status === 401 || res.status === 403 ? 'Zkontrolujte klíč a v projektu na developer.mapy.com v části Referery adresu pettr450.github.io.' : ''}</span>`;
       } catch (err) { out.innerHTML = `<span class="err">Nepodařilo se spojit: ${esc(err.message)}</span>`; }
     }
+    if (a === 'sug-toggle' && e) { S.sugOpen[e.id] = !S.sugOpen[e.id]; document.getElementById('addr-sug').innerHTML = addrSugHtml(e); }
+    if (a === 'free' && e) {
+      const free = !isFree(e);
+      await updateDoc(evRef(e.id), { 'fee.free': free, 'fee.honorar': free ? 0 : '', updatedAt: serverTimestamp(),
+        history: arrayUnion(histEntry('ručně', [{ label: 'Honorář', from: free ? disp('fee.honorar', e.fee?.honorar) : 'zdarma', to: free ? 'zdarma' : '—' }])) });
+    }
+    if (a === 'free-form') {
+      const h = el.closest('form').querySelector('[name="fee.honorar"]');
+      const on = !FREE_RE.test(h.value);
+      h.value = on ? 'zdarma' : '';
+      el.classList.toggle('on', on);
+      el.setAttribute('aria-pressed', on);
+    }
     if (a === 'addr-ok' && e) {
-      await updateDoc(evRef(e.id), { 'geoCheck.confirmed': true, updatedAt: serverTimestamp(),
+      await updateDoc(evRef(e.id), { geoCheck: { ...(e.geoCheck || {}), q: e.address, confirmed: true, at: new Date().toISOString() }, updatedAt: serverTimestamp(),
         history: arrayUnion(histEntry('ručně', [{ label: 'Adresa', from: '', to: 'potvrzena jako správná: ' + e.address }])) });
     }
     if (a === 'addr-no') { const R = addrTried.get(sugKey(e)); if (R) R.hidden = true; document.getElementById('addr-sug').innerHTML = ''; }
     if (a === 'addr-use' && e) {
       const sug = (addrTried.get(sugKey(e))?.list || [])[+el.dataset.v || 0];
       if (sug) {
-        await updateDoc(evRef(e.id), { address: sug.text, geo: { lat: sug.lat, lon: sug.lon }, updatedAt: serverTimestamp(),
+        S.sugOpen[e.id] = false;
+        await updateDoc(evRef(e.id), { address: sug.text, addrPoi: !!sug.poi, geo: { lat: sug.lat, lon: sug.lon }, geoCheck: null, updatedAt: serverTimestamp(),
           history: arrayUnion(histEntry('mapa', [{ label: 'Adresa (dohledána na mapě, potvrzeno)', from: '', to: (sug.name ? sug.name + ' – ' : '') + sug.text }])) });
         toast('Adresa uložena');
       }
@@ -2127,7 +2186,6 @@ document.addEventListener('change', async (ev) => {
       else if (el.dataset.f) await saveField(el);
       el.blur();
     }
-    if (el.id === 'side-filter') { S.filter = el.value; const l = document.getElementById('list'); if (l) l.innerHTML = sideList(route().id); }
   } catch (err) {
     toast('Něco se nepovedlo: ' + err.message);
   }
@@ -2141,7 +2199,9 @@ document.addEventListener('input', (ev) => {
   if (ev.target.id === 'hledat') {
     S.search = ev.target.value;
     const l = document.getElementById('list');
-    if (l) l.innerHTML = route().id ? sideList(route().id) : listHtml();
+    if (l) l.innerHTML = listBody(route().id);
+    const t = document.getElementById('list-title');
+    if (t) { const o = overviewItems(); t.innerHTML = `${esc(o.title)} <span class="tiny">${o.l.length}</span>`; }
   }
   if (ev.target.id === 'mail-text') S.mail.text = ev.target.value;
 });
@@ -2219,6 +2279,7 @@ document.addEventListener('submit', async (ev) => {
       const q = f.querySelector('#addr-q').value.trim();
       if (!e || !q) return;
       S.addrQ[e.id] = q;
+      S.sugOpen[e.id] = true;
       document.activeElement?.blur();
       await suggestAddress(e, q);
     }
