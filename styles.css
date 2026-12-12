@@ -493,3 +493,18 @@ details.costs[open] summary { margin-bottom: 6px; }
 /* ================= v0.9: zpracování e-mailů v importu ================= */
 .bar { height: 8px; border-radius: 99px; background: var(--surface-2); overflow: hidden; margin: 10px 0 4px; }
 .bar span { display: block; height: 100%; background: var(--accent); border-radius: 99px; transition: width .3s; }
+
+/* ================= v0.10 ================= */
+/* Co je potřeba vědět: každá položka na vlastním řádku, popisek vlevo, pole přes celou šířku. */
+.infogrid.rows { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.infogrid.rows .cell.inline { grid-template-columns: 150px minmax(0, 1fr); align-items: start; }
+.infogrid.rows .cell.inline textarea { min-height: 36px; }
+@media (max-width: 560px) {
+  .infogrid.rows .cell.inline { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .infogrid.rows .cell.inline .cl { padding-top: 6px; }
+}
+/* Přibližný termín */
+.approx-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+.approx-row .approx-in { width: 170px; }
+.datebox.approx { outline: 1px dashed var(--line); outline-offset: -1px; }
+.datebox.approx .d { font-size: 15px; }

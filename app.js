@@ -30,7 +30,7 @@ const INFO = [
 ];
 // Pole, která se porovnávají v historii a která může vyplnit AI z e-mailu.
 const FIELDS = [
-  ['title', 'Název'], ['type', 'Typ'], ['status', 'Stav'], ['date', 'Datum'], ['arrive', 'Být na místě'], ['start', 'Začátek'], ['end', 'Konec'],
+  ['title', 'Název'], ['type', 'Typ'], ['status', 'Stav'], ['date', 'Datum'], ['dateApprox', 'Přibližný termín'], ['arrive', 'Být na místě'], ['start', 'Začátek'], ['end', 'Konec'],
   ['departure', 'Odjezd'], ['source', 'Odkud přišla'], ['place', 'Místo'], ['address', 'Adresa'], ['spot', 'Kde přesně hraje'],
   ['parking', 'Parkování a vykládka'], ['planB', 'Plán B při dešti'],
   ['fee.honorar', 'Honorář'], ['fee.free', 'Zdarma'], ['fee.cestovne', 'Cestovné'], ['fee.zaloha', 'Záloha'], ['fee.zalohaRequired', 'Záloha potřeba'], ['fee.method', 'Způsob platby'],
@@ -47,7 +47,7 @@ const MODELS = [
   ['claude-haiku-5-5', 'Haiku 5.5 – nejlevnější'],
   ['claude-opus-5-5', 'Opus 5.5 – nejpřesnější'],
 ];
-const APP_VERSION = '0.9 alfa';
+const APP_VERSION = '0.10 alfa';
 // Ceny Claude API v USD za milion tokenů [vstup, výstup].
 const PRICES = { 'claude-sonnet-5-5': [2, 10], 'claude-haiku-5-5': [0.1, 0.5], 'claude-opus-5-5': [4, 20] };
 const MONTHS = ['leden', 'únor', 'březen', 'duben', 'květen', 'červen', 'červenec', 'srpen', 'září', 'říjen', 'listopad', 'prosinec'];
@@ -129,7 +129,27 @@ function gcalLink(e) {
 const mapsEmbed = (q) => 'https://maps.google.com/maps?q=' + encodeURIComponent(q) + '&output=embed';
 const getPath = (o, p) => p.split('.').reduce((a, k) => (a == null ? undefined : a[k]), o);
 const setPath = (o, p, v) => { const ks = p.split('.'); let t = o; ks.slice(0, -1).forEach((k) => { t[k] = t[k] && typeof t[k] === 'object' ? t[k] : {}; t = t[k]; }); t[ks.at(-1)] = v; };
-const byDate = (a, b) => (a.date || '0000').localeCompare(b.date || '0000') || (a.start || '').localeCompare(b.start || '');
+// Přibližný termín, když přesné datum ještě není: jen rok ('2027') nebo měsíc ('2027-05').
+const isApprox = (v) => /^\d{4}(-(0[1-9]|1[0-2]))?$/.test(v || '');
+const approxOf = (e) => (!isDate(e.date) && isApprox(e.dateApprox) ? e.dateApprox : '');
+const approxStart = (e) => { const a = approxOf(e); return a ? (a.length === 4 ? a + '-01-01' : a + '-01') : ''; };
+const approxEnd = (e) => { const a = approxOf(e); if (!a) return ''; if (a.length === 4) return a + '-12-31'; const d = new Date(+a.slice(0, 4), +a.slice(5, 7), 0); return `${a}-${pad(d.getDate())}`; };
+const approxText = (a) => (!isApprox(a) ? '' : a.length === 4 ? `rok ${a}` : `${MONTHS[+a.slice(5, 7) - 1]} ${a.slice(0, 4)}`);
+const approxInput = (a) => (!isApprox(a) ? '' : a.length === 4 ? a : `${+a.slice(5, 7)}/${a.slice(0, 4)}`);
+const MON_RE = ['led', 'únor|unor', 'břez|brez', 'dub', 'květ|kvet', 'červen(?!ec)|cerven(?!ec)|čvn', 'červenec|cervenec|čvc', 'srp', 'září|zari', 'říj|rij', 'listop', 'prosin'];
+// „2027“, „5/2027“, „05.2027“, „2027-05“, „květen 2027“ → '2027' nebo '2027-05'. Neplatné → null, prázdné → ''.
+function parseApprox(raw) {
+  const t = String(raw || '').trim().toLowerCase();
+  if (!t) return '';
+  let m = t.match(/^(\d{4})$/); if (m) return m[1];
+  m = t.match(/^(\d{1,2})\s*[./\-]\s*(\d{4})$/); if (m && +m[1] >= 1 && +m[1] <= 12) return `${m[2]}-${pad(+m[1])}`;
+  m = t.match(/^(\d{4})\s*[./\-]\s*(\d{1,2})$/); if (m && +m[2] >= 1 && +m[2] <= 12) return `${m[1]}-${pad(+m[2])}`;
+  m = t.match(/^([a-zá-ž]+)\s+(\d{4})$/);
+  if (m) { const i = MON_RE.findIndex((r) => new RegExp('^(' + r + ')').test(m[1])); if (i >= 0) return `${m[2]}-${pad(i + 1)}`; }
+  return null;
+}
+const sortDate = (e) => (isDate(e.date) ? e.date : approxStart(e));
+const byDate = (a, b) => (sortDate(a) || '0000').localeCompare(sortDate(b) || '0000') || (a.start || '').localeCompare(b.start || '');
 const FREE_RE = /^\s*(zdarma|free|0{3,})\s*$/i;
 const isFree = (e) => !!e.fee?.free;
 const total = (e) => num(e.fee?.honorar) + num(e.fee?.cestovne);
@@ -166,9 +186,14 @@ function gapsCalc(e) {
   if (e.status === 'zruseno') return none;
   // Proběhlá akce: datum je nejdůležitější. Co chybělo, už se neřeší.
   if (isPast(e)) return none;
+  // Zaplaceno a bez data: hotovo, nic se nehlásí.
+  if (e.status === 'zaplaceno' && !isDate(e.date)) return none;
+  // Přibližný termín dopředu: zatím se nic nehlásí. Měsíc: ozve se ~2 měsíce předem. Rok: až v tom roce (žlutě), červeně 2 měsíce před koncem roku.
+  const ap = approxOf(e);
+  if (ap && (ap.length === 4 ? approxStart(e) > today() : daysTo(approxStart(e)) > 60)) return none;
   const crit = [];
   const soft = [];
-  if (!isDate(e.date)) crit.push('datum');
+  if (!isDate(e.date)) crit.push(approxOf(e) && approxEnd(e) >= today() ? 'upřesnit datum' : 'datum');
   if (!e.address) crit.push(e.place ? 'přesná adresa' : 'adresa');
   else if (!isPreciseAddr(e)) crit.push('přesná adresa');
   else if (addrWarn(e)) crit.push('ověřit adresu');
@@ -212,7 +237,11 @@ const isPast = (e) => {
 // Červeně jen to, co hoří: chybí důležitý údaj a akce je do 30 dní (nebo nemá datum).
 const level = (e) => {
   const g = gaps(e);
-  if (g.crit.length) return !isDate(e.date) || daysTo(e.date) <= 30 ? 'crit' : 'soft';
+  if (g.crit.length) {
+    const ap = approxOf(e);
+    if (ap) return ap.length === 4 ? (daysTo(approxEnd(e)) <= 60 ? 'crit' : 'soft') : (daysTo(approxStart(e)) <= 30 ? 'crit' : 'soft');
+    return !isDate(e.date) || daysTo(e.date) <= 30 ? 'crit' : 'soft';
+  }
   return g.soft.length ? 'soft' : 'ok';
 };
 // Každá akce má jednu kategorii a jednu barvu (stejnou v datu na kartě, v kalendáři i na dlaždici v přehledu):
@@ -228,6 +257,8 @@ function catCalc(e) {
   if (e.status === 'zruseno') return 'done';
   // Zaplaceno a den akce už nastal: hotovo. (Zaplaceno předem zůstává v plánu, dokud se neodehraje.)
   if (e.status === 'zaplaceno' && isDate(e.date) && e.date <= today()) return 'done';
+  // Zaplaceno bez data (a bez přibližného termínu v budoucnu): hotovo.
+  if (e.status === 'zaplaceno' && !isDate(e.date) && !(approxOf(e) && approxEnd(e) >= today())) return 'done';
   if (isPast(e)) return owesMoney(e) && total(e) - paid(e) > 0 ? 'money' : 'done';
   const lv = level(e);
   if (lv === 'crit') return 'red';
@@ -257,6 +288,7 @@ function disp(key, v) {
   if (key === 'source') return SOURCES[v] || v;
   if (key === 'fee.zalohaRequired') return { ano: 'Ano', ne: 'Ne, neposílá se' }[v] || v;
   if (key === 'date') return fmtDate(v);
+  if (key === 'dateApprox') return approxText(v) || String(v);
   if (key === 'fee.free') return v ? 'ano, hraje se zdarma' : 'ne';
   if (MONEY_KEYS.includes(key)) return money(v);
   return String(v);
@@ -399,6 +431,9 @@ function viewLogin() {
 /* ================= Karty a přehled ================= */
 
 function dateBox(e) {
+  const ap = approxOf(e);
+  if (ap) return ap.length === 4 ? `<span class="wd">asi</span><span class="d">${ap}</span><span class="m">termín ?</span>`
+    : `<span class="wd">asi</span><span class="d">${MON3[+ap.slice(5, 7) - 1]}</span><span class="m">${ap.slice(0, 4)}</span>`;
   if (!isDate(e.date)) return '<span class="d">?</span><span class="m">bez data</span>';
   const d = toDate(e.date);
   const left = daysTo(e.date);
@@ -407,6 +442,7 @@ function dateBox(e) {
   return `<span class="wd">${WD2[d.getDay()]}</span><span class="d">${d.getDate()}.${d.getMonth() + 1}.</span><span class="m">${sub}</span>`;
 }
 // ⚠ urgentní problém, ? něco doplnit. Ikona je vlevo vedle karty.
+const MON3 = ['led', 'úno', 'bře', 'dub', 'kvě', 'čvn', 'čvc', 'srp', 'zář', 'říj', 'lis', 'pro'];
 const ICON_WARN = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 2.5 1.8 20.5h20.4z" fill="#ff6b5e"/><path d="M12 9v5.5" stroke="#2a1214" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="17.4" r="1.4" fill="#2a1214"/></svg>';
 const ICON_ASK = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#f0c96a"/><path d="M9.3 9.4a2.8 2.8 0 1 1 3.9 2.6c-.8.4-1.2.9-1.2 1.8v.4" stroke="#2b2316" stroke-width="2.2" fill="none" stroke-linecap="round"/><circle cx="12" cy="17.4" r="1.3" fill="#2b2316"/></svg>';
 
@@ -432,7 +468,7 @@ function evCard(e, active = false) {
     : `<span class="pr-none">cena ?</span>${ces ? `<span class="pr-sub">doprava ${money(ces)}</span>` : ''}`;
   const flag = c === 'red' ? `<span class="flag" title="Urgentně doplnit">${ICON_WARN}</span>` : c === 'yellow' ? `<span class="flag" title="Doplnit údaje">${ICON_ASK}</span>` : '<span class="flag"></span>';
   return `<div class="evrow">${flag}<a class="ev c-${tone(e)} ${active ? 'active' : ''}" href="#/akce/${e.id}" ${active ? 'aria-current="true"' : ''}>
-    <div class="datebox db-${tone(e)} ${isDate(e.date) ? '' : 'nodate'}">${dateBox(e)}</div>
+    <div class="datebox db-${tone(e)} ${isDate(e.date) ? '' : approxOf(e) ? 'approx' : 'nodate'}">${dateBox(e)}</div>
     <div class="ev-body">
       <span class="ev-title"><span class="${z ? 'strike' : ''}">${typeMeta(e.type).emo} ${esc(e.title || 'Bez názvu')}</span></span>
       <span class="ev-meta">${esc([e.arrive ? 'na místě ' + e.arrive : e.start, e.place || e.address].filter(Boolean).join(' · ') || 'čas a místo chybí')}</span>
@@ -445,11 +481,11 @@ function evCard(e, active = false) {
 function evList(list, activeId) {
   let last = '';
   return list.map((e) => {
-    const m = isDate(e.date) ? e.date.slice(0, 7) : 'bez';
+    const m = isDate(e.date) ? e.date.slice(0, 7) : approxOf(e) || 'bez';
     let head = '';
     if (m !== last) {
       last = m;
-      head = `<div class="monthsep">${m === 'bez' ? 'Bez data' : MONTHS[+m.slice(5, 7) - 1] + ' ' + m.slice(0, 4)}</div>`;
+      head = `<div class="monthsep">${m === 'bez' ? 'Bez data' : m.length === 4 ? `rok ${m} · měsíc zatím není` : MONTHS[+m.slice(5, 7) - 1] + ' ' + m.slice(0, 4)}</div>`;
     }
     return head + evCard(e, e.id === activeId);
   }).join('');
@@ -489,7 +525,7 @@ function overviewItems() {
   l = l.slice().sort(byDate);
   if (q || S.ov === 'hotovo' || S.ov === 'penize') l.reverse();
   // Akce bez data jsou vždycky nahoře, ať se na ně nezapomene.
-  l = [...l.filter((e) => !isDate(e.date)), ...l.filter((e) => isDate(e.date))];
+  l = [...l.filter((e) => !sortDate(e)), ...l.filter((e) => sortDate(e))];
   return { l, title };
 }
 const searchBox = (ph) => `<div class="search sm">${icon('search', 16)}<label class="sr-only" for="hledat">Hledat</label>
@@ -661,7 +697,7 @@ function eventRows(d, mode) {
   const left = isDate(d.date) ? daysTo(d.date) : null;
   const soon = left === 0 ? 'dnes' : left === 1 ? 'zítra' : left > 1 ? `za ${left} dní` : left < 0 ? 'proběhlo' : '';
   const honVal = isFree(d) ? 'zdarma' : fee.honorar;
-  const extraInfo = [['spot', 'Kde hraje'], ['parking', 'Parkování'], ['planB', 'Plán B']].filter(([k]) => d[k]);
+  const extraInfo = [['spot', 'Kde hraje'], ['parking', 'Parkování'], ['planB', 'Plán B']].filter(([k]) => k !== 'planB' || d[k]);
   return `
   <section class="card rowcard">
     <div class="rowhead"><h2>Kde</h2></div>
@@ -692,6 +728,8 @@ function eventRows(d, mode) {
       ${cell('Hraní do', F.input('end', d.end, '', 'time'))}
       ${cell('Odjezd', F.input('departure', d.departure, '', 'time'))}
     </div>
+    ${!isDate(d.date) ? `<label class="approx-row"><span class="small">Přesné datum zatím není? Přibližně:</span>
+      <input class="ix approx-in" ${D ? `data-f="dateApprox" data-v="${esc(approxInput(d.dateApprox))}"` : 'name="dateApprox" id="f-dateApprox"'} value="${esc(approxInput(d.dateApprox))}" placeholder="2027 nebo 5/2027" aria-label="Přibližný termín"></label>` : ''}
     ${ti.map((x) => `<div class="hint t-red">⚠ ${esc(x)}</div>`).join('')}
     ${(d.dateHistory || []).map((h) => `<span class="oldterm"><s>${esc(fmtDate(h.date))}${h.start ? ' ' + esc(h.start) : ''}</s> · ${esc(h.reason || 'bez udání důvodu')}</span>`).join('')}
     ${D ? '' : `<div id="clash">${clashHtml(clashes(d.date, d.id))}</div>`}
@@ -734,7 +772,7 @@ function eventRows(d, mode) {
 
   <section class="card rowcard">
     <div class="rowhead"><h2>Co je potřeba vědět</h2></div>
-    <div class="infogrid">${INFO.map(([k, l]) => cell(l, F.area('info.' + k, d.info?.[k], 'doplnit', k === 'repertoar' ? need(d.info?.repertoar) : ''), 'inline')).join('')}
+    <div class="infogrid rows">${INFO.map(([k, l]) => cell(l, F.area('info.' + k, d.info?.[k], 'doplnit', k === 'repertoar' ? need(d.info?.repertoar) : ''), 'inline')).join('')}
       ${extraInfo.map(([k, l]) => cell(l, F.area(k, d[k], 'doplnit'), 'inline')).join('')}</div>
   </section>`;
 }
@@ -859,6 +897,12 @@ async function suggestAddress(e, query) {
     let mode = 'exact';
     let townName = '';
     let rest = '';
+    // Název bez obce („Pivnice u Vemenače“): když má mapa místo přesně tohoto jména, nabídne ho, ale s obcí a upozorněním.
+    if (!list.length && words.length && words.some((w) => w.length >= 4 && !VENUE_WORD.test(w))) {
+      const loose = items.filter((x) => x.poi && !NOT_VENUE.test(x.label) && !NOT_PLACE.test(x.label) && words.every((w) => norm(x.name || '').includes(stem(w))))
+        .filter((x, i, a) => a.findIndex((y) => y.text === x.text && y.name === x.name) === i).slice(0, 4);
+      if (loose.length) { list = loose; mode = 'notown'; }
+    }
     if (!list.length) {
       const towns = await findTowns(tokens);
       townName = towns.map((t) => t.text).filter((x, i, a) => a.indexOf(x) === i).join(' / ');
@@ -956,13 +1000,14 @@ function addrSugHtml(e) {
   const open = !!S.sugOpen[e.id];
   const line = list.length ? `📍 ${list.length === 1 ? 'Našel jsem 1 návrh adresy' : `Našel jsem ${list.length} ${list.length < 5 ? 'návrhy' : 'návrhů'} adresy`}` : '📍 Na mapě jsem nic nenašel';
   const head = mode === 'exact' ? 'Na mapě jsem našel:'
+    : mode === 'notown' ? `<b class="t-yellow">V názvu chybí obec.</b> Na mapě je místo tohoto jména${list.length > 1 ? ' ve více obcích' : ''} – zkontrolujte obec, než ho vyberete:`
     : mode === 'similar' ? (rest ? `„${esc(rest)}“ v obci ${esc(town)} na mapě není. Nemysleli jste některé z míst v obci?` : `„${esc(q)}“ je jen obec. Kde přesně se hraje? Místa v obci:`)
     : town ? `„${esc(rest || q)}“ v obci ${esc(town)} na mapě není a nic podobného tam není.`
     : `„${esc(q)}“ jsem na mapě nenašel.`;
   const err = S.mapyErr ? `<span class="tiny err">Mapy.com teď nefungují (chyba ${S.mapyErr}), hledám přes OpenStreetMap. Zkontrolujte klíč v Nastavení.</span>` : '';
   return `<div class="sugwrap"><button type="button" class="sugline ${list.length ? '' : 'none'}" data-a="sug-toggle" aria-expanded="${open}">${line} <span aria-hidden="true">${open ? '▴' : '▾'}</span></button>
     ${open ? `<div class="sugpop"><span class="small">${head}</span>${err}
-      ${list.map((x, i) => `<button class="sugopt" data-a="addr-use" data-v="${i}"><b>${esc(x.name || x.text)}</b>${x.label ? ` <span class="tiny">${esc(x.label)}</span>` : ''}${x.name ? `<br><span class="small">${esc(x.text)}</span>` : ''}</button>`).join('')}
+      ${list.map((x, i) => `<button class="sugopt" data-a="addr-use" data-v="${i}"><b>${esc(x.name || x.text)}</b>${x.label ? ` <span class="tiny">${esc(x.label)}</span>` : ''}${mode === 'notown' && x.town ? `<br><span class="t-yellow small">obec: <b>${esc(x.town)}</b></span>` : ''}${x.name ? `<br><span class="small">${esc(x.text)}</span>` : ''}</button>`).join('')}
       <form class="addtask" id="addr-search"><label class="sr-only" for="addr-q">Hledat jinak</label>
         <input class="in" id="addr-q" value="${esc(q)}" placeholder="např. obecní úřad Hostěnice"><button class="btn btn-sm" type="submit">Hledat jinak</button></form>
       <div class="row"><button class="btn btn-sm btn-ghost" data-a="addr-no">${list.length ? 'Nic z toho' : 'Zavřít'}</button>${useMapy() ? mapyLogo() : ''}</div></div>` : ''}</div>`;
@@ -986,7 +1031,7 @@ function travelLine(e) {
 const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 function heroSummary(e) {
   const z = e.status === 'zruseno';
-  const date = isDate(e.date) ? `${cap(WD[toDate(e.date).getDay()])} ${toDate(e.date).getDate()}. ${toDate(e.date).getMonth() + 1}. ${toDate(e.date).getFullYear()}` : '<span class="t-red">datum chybí</span>';
+  const date = isDate(e.date) ? `${cap(WD[toDate(e.date).getDay()])} ${toDate(e.date).getDate()}. ${toDate(e.date).getMonth() + 1}. ${toDate(e.date).getFullYear()}` : approxOf(e) ? `${cap(approxText(approxOf(e)))} <span class="muted">(přesné datum zatím není)</span>` : '<span class="t-red">datum chybí</span>';
   const dep = departureText(e);
   const past = isPast(e);
   const line1 = [date, !past && !z ? (dep ? `odjezd ${esc(dep)}` : '<span class="muted">odjezd ?</span>') : ''].filter(Boolean).join(' · ');
@@ -1092,7 +1137,12 @@ async function saveField(el) {
       history: arrayUnion(histEntry('ručně', [{ label: 'Honorář', from: isFree(e) ? 'zdarma' : disp('fee.honorar', e.fee?.honorar), to: free ? 'zdarma' : disp('fee.honorar', val) }])) });
     return;
   }
-  const v = MONEY_KEYS.includes(path) ? (raw.trim() === '' ? '' : num(raw)) : raw.trim();
+  let v = MONEY_KEYS.includes(path) ? (raw.trim() === '' ? '' : num(raw)) : raw.trim();
+  if (path === 'dateApprox') {
+    v = parseApprox(raw);
+    if (v === null) { toast('Přibližný termín napište jako rok (2027) nebo měsíc (5/2027).'); el.value = approxInput(e.dateApprox); return; }
+    el.value = approxInput(v);
+  }
   const old = getPath(e, path) ?? '';
   if (String(old) === String(v)) return;
   if (path === 'title' && !v) { el.value = old; return; }
@@ -1300,6 +1350,7 @@ function readForm(f) {
   const g = (k) => String(fd.get(k) ?? '').trim();
   const o = { fee: {}, info: {} };
   FIELDS.forEach(([k]) => setPath(o, k, MONEY_KEYS.includes(k) ? (g(k) === '' ? '' : num(g(k))) : g(k)));
+  o.dateApprox = isDate(o.date) ? '' : parseApprox(o.dateApprox) || '';
   o.fee.free = FREE_RE.test(g('fee.honorar'));
   if (o.fee.free) o.fee.honorar = 0;
   o.title = o.title || 'Akce';
@@ -1406,7 +1457,7 @@ Odpověz POUZE platným JSON bez markdownu:
  "shrnuti": "1–2 věty, co se v e-mailu domluvilo (pro historii změn)",
  "pole": { klíče jen pro údaje, které e-mail uvádí nebo mění (u nové akce "source": ${Object.keys(SOURCES).join('|')}, výchozí email):
    "title","type"(${TYPES.join('|')}),"status"(poptavka|potvrzeno|ceka|zaplaceno|zruseno),
-   "date"(YYYY-MM-DD),"arrive"(HH:MM, kdy má být hudebnice na místě),"start"(začátek hraní),"end","departure"(HH:MM),"place","address","spot","parking","planB",
+   "date"(YYYY-MM-DD),"dateApprox"(jen když přesné datum není známé: rok "2027" nebo měsíc "2027-05"),"arrive"(HH:MM, kdy má být hudebnice na místě),"start"(začátek hraní),"end","departure"(HH:MM),"place","address","spot","parking","planB",
    "fee.honorar","fee.cestovne","fee.zaloha"(čísla v Kč),"fee.free"(true, když se hraje zdarma, pak "fee.honorar": 0),"fee.method"(faktura|prevod|hotove|qr),"fee.invoice","fee.zalohaRequired"(ano|ne: jen pokud e-mail říká, zda se platí záloha),
    ${INFO.map(([k]) => `"info.${k}"`).join(',')} },
  "kontakty": [ { "name","role","phone","email" } ] jen nové nebo změněné osoby; telefon je nejdůležitější, hledej ho i v podpisu e-mailu,
@@ -1421,25 +1472,71 @@ Stav: poptávka bez potvrzení = poptavka, potvrzený termín = potvrzeno, zruš
 Časy: když si časy v e-mailu odporují nebo nedávají smysl (příjezd po začátku, konec před začátkem), napiš to do "poznamka" (začni „Pozor, časy:“).
 Adresa: když ji klient v e-mailu napíše, dej ji do "address" přesně tak, jak ji napsal (ulice, číslo, obec, PSČ), nic nedomýšlej a nevyhledávej jinou. Když je adresa neúplná, nejasná nebo si odporuje s místem či obcí v e-mailu, napiš to výslovně do "poznamka" (začni slovy „Pozor, adresa:“).`;
 
-async function apiKey() {
+async function apiKey(ask = true) {
   const sec = await getDoc(doc(db, 'secret', 'anthropic'));
   const key = sec.exists() ? sec.data().key : '';
-  if (!key) { toast('Nejdřív vložte API klíč v Nastavení.'); location.hash = '#/nastaveni'; }
+  if (!key) { toast('Nejdřív vložte API klíč v Nastavení.'); location.hash = '#/nastaveni'; return ''; }
+  if (ask && overLimit() && !confirm(`Tento měsíc už Claude stál $${monthUsed().toFixed(2)} a váš limit je $${num(S.settings.monthLimitUsd).toFixed(2)}. Přesto pokračovat?`)) return '';
   return key;
+}
+// Měsíční útrata a limit (Nastavení → Kredit Claude).
+const ym = () => today().slice(0, 7);
+const monthUsed = () => num(S.settings.usageMonth?.[ym()]);
+const overLimit = () => num(S.settings.monthLimitUsd) > 0 && monthUsed() >= num(S.settings.monthLimitUsd);
+// Cena odpovědi v USD (mezipaměť: zápis 1,25×, čtení 0,1× ceny vstupu).
+function usdOf(model, u) {
+  if (!u) return 0;
+  const k = Object.keys(PRICES).find((x) => String(model).startsWith(x)) || 'claude-sonnet-5-5';
+  const [pin, pout] = PRICES[k];
+  const inTok = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) * 1.25 + (u.cache_read_input_tokens || 0) * 0.1;
+  return (inTok * pin + (u.output_tokens || 0) * pout) / 1e6 + (u.server_tool_use?.web_search_requests || 0) * 0.01;
+}
+// Claudovi se neposílá celý seznam akcí, jen ty, ke kterým text může patřit (shoda data, e-mailu, telefonu, místa, jména).
+const CZ_MON_GEN = ['ledna', 'unora', 'brezna', 'dubna', 'kvetna', 'cervna', 'cervence', 'srpna', 'zari', 'rijna', 'listopadu', 'prosince'];
+const GENERIC_W = /^(svatb|koncert|akce|oslav|firem|vecir|narozen|vystoup|hudb|poptav|kultur|restaur|zamek|kostel|obrad|hosti|zahrad|centrum|namesti|ulice|brno|praha)/;
+function mentionedDays(text) {
+  const out = new Set();
+  const t = norm(text);
+  for (const m of t.matchAll(/\b(\d{1,2})\.\s?(\d{1,2})\./g)) if (+m[1] >= 1 && +m[1] <= 31 && +m[2] >= 1 && +m[2] <= 12) out.add(`${pad(+m[2])}-${pad(+m[1])}`);
+  for (const m of t.matchAll(/\b\d{4}-(\d{2})-(\d{2})\b/g)) out.add(`${m[1]}-${m[2]}`);
+  for (const m of t.matchAll(/\b(\d{1,2})\.\s?([a-z]+)/g)) { const i = CZ_MON_GEN.indexOf(m[2]); if (i >= 0 && +m[1] <= 31) out.add(`${pad(i + 1)}-${pad(+m[1])}`); }
+  return out;
+}
+function relevantTo(text) {
+  const t = norm(text);
+  const days = mentionedDays(text);
+  const digits = text.replace(/\D/g, '');
+  return (o) => {
+    let sc = 0;
+    if (isDate(o.date) && days.has(o.date.slice(5))) sc += 2;
+    for (const c of o.contacts || []) {
+      if (c.email && t.includes(c.email.toLowerCase())) sc += 3;
+      const ph = (c.phone || '').replace(/\D/g, '').slice(-9);
+      if (ph.length === 9 && digits.includes(ph)) sc += 3;
+      if (norm(c.name || '').split(/[^a-z]+/).some((w) => w.length >= 5 && t.includes(w))) sc += 1;
+    }
+    if (norm([o.title, o.place].join(' ')).split(/[^a-z0-9]+/).some((w) => w.length >= 5 && !GENERIC_W.test(w) && t.includes(w))) sc += 1;
+    return sc;
+  };
+}
+function relevantEvents(text, keepIds = [], upcomingDays = 30, limit = 40) {
+  const score = relevantTo(text);
+  const scored = S.events.map((e) => ({ e, sc: keepIds.includes(e.id) ? 99 : score(e) })).filter((x) => x.sc > 0).sort((a, b) => b.sc - a.sc).map((x) => x.e).slice(0, limit);
+  const soon = upcomingDays ? S.events.filter((e) => e.status !== 'zruseno' && isDate(e.date) && daysTo(e.date) >= 0 && daysTo(e.date) <= upcomingDays) : [];
+  return [...new Set([...scored, ...soon])];
 }
 
 async function askClaude(key, text, targetId) {
-  const from = ymd(new Date(Date.now() - 90 * 86400000));
-  const list = S.events.filter((e) => e.status !== 'zruseno' && (!isDate(e.date) || e.date >= from) || e.id === targetId).slice(-150).map((e) => `${e.id} | ${e.date || '?'} | ${e.title} | ${e.place || ''} | ${STATUS[e.status]?.label || ''} | ${contactsText(e.contacts)}`).join('\n');
+  const list = relevantEvents(text, targetId ? [targetId] : []).map((e) => `${e.id} | ${e.date || '?'} | ${e.title} | ${e.place || ''} | ${STATUS[e.status]?.label || ''} | ${contactsText(e.contacts)}`).join('\n');
   const target = targetId ? find(targetId) : null;
   const strip = (e) => { const { history, emails, dateHistory, createdAt, updatedAt, ...rest } = e; return rest; };
-  let user = `EXISTUJÍCÍ AKCE (id | datum | název | místo | stav | kontakty):\n${list || '(žádné)'}\n\n`;
+  let user = `EXISTUJÍCÍ AKCE, KTERÉ MŮŽOU S E-MAILEM SOUVISET (id | datum | název | místo | stav | kontakty):\n${list || '(žádné)'}\n\n`;
   if (target) user += `UŽIVATEL URČIL, ŽE E-MAIL PATŘÍ K AKCI ${target.id}. Aktuální údaje:\n${JSON.stringify(strip(target))}\nVrať "uprava" s eventId "${target.id}" (nebo "neni_akce").\n\n`;
   user += `E-MAIL:\n${text.slice(0, 30000)}`;
   const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-      body: JSON.stringify({ model: S.settings.model || MODELS[0][0], max_tokens: 3000, system: SYSTEM, messages: [{ role: 'user', content: user }] }),
+      body: JSON.stringify({ model: S.settings.model || MODELS[0][0], max_tokens: 3000, system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }], messages: [{ role: 'user', content: user }] }),
     });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error?.message || 'Chyba ' + res.status);
@@ -1548,13 +1645,10 @@ async function webApply() {
 
 // Útrata za Claude se počítá z počtu tokenů v každé odpovědi (zůstatek z konzole aplikace číst nemůže).
 function trackUsage(model, u) {
-  if (!u) return;
-  const key = Object.keys(PRICES).find((k) => String(model).startsWith(k)) || 'claude-sonnet-5-5';
-  const [pin, pout] = PRICES[key];
-  const inTok = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
-  // + webové vyhledávání: 10 $ za 1 000 hledání
-  const usd = (inTok * pin + (u.output_tokens || 0) * pout) / 1e6 + (u.server_tool_use?.web_search_requests || 0) * 0.01;
-  setDoc(doc(db, 'settings', 'main'), { usageUsd: increment(usd), usageCalls: increment(1) }, { merge: true }).catch(() => {});
+  if (!u) return 0;
+  const usd = usdOf(model, u);
+  setDoc(doc(db, 'settings', 'main'), { usageUsd: increment(usd), usageCalls: increment(1), usageMonth: { [ym()]: increment(usd) } }, { merge: true }).catch(() => {});
+  return usd;
 }
 
 // Vyplní formulář Nové akce tím, co Claude v e-mailu našel. Co uživatel napsal sám, se nepřepisuje.
@@ -1632,6 +1726,7 @@ function buildRows(base, R) {
     if (!(k in pole) || pole[k] === null || pole[k] === '') return;
     let v = pole[k];
     if (k === 'date' && !isDate(v)) return;
+    if (k === 'dateApprox' && !isApprox(v)) return;
     if (['start', 'end', 'departure', 'arrive'].includes(k) && !isTime(v)) return;
     if (k === 'fee.zalohaRequired' && !['ano', 'ne'].includes(v)) return;
     if (k === 'status' && !STATUS[v]) return;
@@ -1798,7 +1893,7 @@ Odpověz POUZE platným JSON bez markdownu:
  "konverzace":[čísla konverzací z této dávky, ze kterých akce vychází],
  "shrnuti":"1–2 věty: co je domluveno a co chybí",
  "pole":{ jen známé údaje: "title","type"(${TYPES.join('|')}),"status"(poptavka|potvrzeno|ceka|zaplaceno|zruseno),"source"(${Object.keys(SOURCES).join('|')}),
-   "date"(YYYY-MM-DD),"arrive"(HH:MM být na místě),"start"(začátek hraní),"end","place","address","spot","parking","planB",
+   "date"(YYYY-MM-DD),"dateApprox"(jen bez přesného data: rok "2027" nebo měsíc "2027-05"),"arrive"(HH:MM být na místě),"start"(začátek hraní),"end","place","address","spot","parking","planB",
    "fee.honorar","fee.cestovne","fee.zaloha"(čísla v Kč),"fee.free"(true když se hraje zdarma),"fee.method"(faktura|prevod|hotove|qr),"fee.zalohaRequired"(ano|ne),
    ${INFO.map(([k]) => `"info.${k}"`).join(',')} },
  "kontakty":[{"name","role","phone","email"}] jen lidé za klienta, ne Cleo ani manažer; telefon hledej i v podpisech,
@@ -1847,10 +1942,13 @@ function miEstimate(mi) {
   const model = mi.model || S.settings.model || MODELS[0][0];
   const [pin, pout] = PRICES[Object.keys(PRICES).find((k) => model.startsWith(k)) || 'claude-sonnet-5-5'];
   const chars = mi.convs.reduce((s, c) => s + c.text.length, 0);
-  const overhead = mi.batches.length * (2500 + S.events.length * 35);
-  const inTok = chars / 3 + overhead;
-  const outTok = mi.convs.length * 120 + mi.batches.length * 300;
-  return { usd: (inTok * pin + outTok * pout) / 1e6, min: Math.max(1, Math.round(mi.batches.length * 0.5)) };
+  // Čeština ~2,6 znaku na token; na dávku zadání + související akce; výstup ~2 000 tokenů na dávku (podle skutečného importu).
+  const inTok = chars / 2.6 + mi.batches.length * 3000;
+  const outTok = mi.batches.length * 2000;
+  const usd = (inTok * pin + outTok * pout) / 1e6;
+  // Během běhu se odhad zpřesní podle skutečné ceny dosavadních dávek.
+  const live = mi.next >= 3 && mi.usd ? (mi.usd / mi.next) * mi.batches.length : 0;
+  return { usd: live || usd, min: Math.max(1, Math.round(mi.batches.length * 0.3)) };
 }
 // Rozdělí konverzaci na jednotlivé e-maily, aby se uložily k akci do historie.
 function miEmails(text) {
@@ -1870,16 +1968,19 @@ function miHash(str) { let h = 0; for (let i = 0; i < str.length; i++) h = (h * 
 
 async function miCall(key, batch) {
   const mi = S.mi;
-  const existing = S.events.map((e) => `${e.id} | ${e.date || '?'} | ${e.title} | ${e.place || ''} | ${STATUS[e.status]?.label || ''} | ${contactsText(e.contacts)}`).join('\n');
-  const found = mi.found.map((f, i) => `F${i} | ${f.fields.date || '?'} | ${f.title} | ${f.fields.place || ''} | ${(f.contacts || []).map((c) => c.email || c.name).join(', ')}`).join('\n');
-  const user = `AKCE V APLIKACI (id | datum | název | místo | stav | kontakty):\n${existing || '(žádné)'}\n\nAKCE NALEZENÉ V PŘEDCHOZÍCH DÁVKÁCH (id | datum | název | místo | kontakty):\n${found || '(zatím žádné)'}\n\nKONVERZACE V TÉTO DÁVCE:\n` +
+  const btxt = batch.map((i) => mi.convs[i].text).join('\n');
+  const existing = relevantEvents(btxt, [], 0, 50).map((e) => `${e.id} | ${e.date || '?'} | ${e.title} | ${e.place || ''} | ${STATUS[e.status]?.label || ''} | ${contactsText(e.contacts)}`).join('\n');
+  const rel = relevantTo(btxt);
+  const found = mi.found.map((f, i) => ({ f, i })).filter(({ f }) => rel({ date: f.fields.date, contacts: f.contacts, title: f.title, place: f.fields.place }) > 0).slice(0, 50)
+    .map(({ f, i }) => `F${i} | ${f.fields.date || f.fields.dateApprox || '?'} | ${f.title} | ${f.fields.place || ''} | ${(f.contacts || []).map((c) => c.email || c.name).join(', ')}`).join('\n');
+  const user = `AKCE V APLIKACI, KTERÉ MŮŽOU S DÁVKOU SOUVISET (id | datum | název | místo | stav | kontakty):\n${existing || '(žádné)'}\n\nAKCE Z PŘEDCHOZÍCH DÁVEK, KTERÉ MŮŽOU SOUVISET (id | datum | název | místo | kontakty):\n${found || '(žádné)'}\n\nKONVERZACE V TÉTO DÁVCE:\n` +
     batch.map((i) => mi.convs[i].text.replace(/^=== KONVERZACE \d+:/, `=== KONVERZACE ${i + 1}:`)).join('\n\n');
   const model = mi.model || S.settings.model || MODELS[0][0];
   for (let attempt = 0; ; attempt++) {
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-      body: JSON.stringify({ model, max_tokens: 12000, system: MI_SYSTEM, messages: [{ role: 'user', content: user }] }),
+      body: JSON.stringify({ model, max_tokens: 12000, system: [{ type: 'text', text: MI_SYSTEM, cache_control: { type: 'ephemeral' } }], messages: [{ role: 'user', content: user }] }),
     });
     const data = await res.json().catch(() => ({}));
     if ((res.status === 429 || res.status === 529 || res.status >= 500) && attempt < 6) {
@@ -1891,9 +1992,7 @@ async function miCall(key, batch) {
       continue;
     }
     if (!res.ok) throw new Error(data.error?.message || 'Chyba ' + res.status);
-    trackUsage(data.model || model, data.usage);
-    const [pin, pout] = PRICES[Object.keys(PRICES).find((k) => String(data.model || model).startsWith(k)) || 'claude-sonnet-5-5'];
-    mi.usd = (mi.usd || 0) + ((data.usage?.input_tokens || 0) * pin + (data.usage?.output_tokens || 0) * pout) / 1e6;
+    mi.usd = (mi.usd || 0) + trackUsage(data.model || model, data.usage);
     const txt = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
     if (data.stop_reason === 'max_tokens') return { split: true };
     try { return { akce: JSON.parse(txt.slice(txt.indexOf('{'), txt.lastIndexOf('}') + 1)).akce || [] }; } catch (_) { return { split: true }; }
@@ -1972,13 +2071,17 @@ function miFinish() {
 async function miRun() {
   const mi = S.mi;
   if (!mi || mi.running) return;
-  const key = await apiKey();
+  const key = await apiKey(false);
   if (!key) return;
+  const lim = num(S.settings.monthLimitUsd);
+  if (overLimit() && !confirm(`Tento měsíc už Claude stál $${monthUsed().toFixed(2)} a váš limit je $${lim.toFixed(2)}. Přesto pokračovat?`)) return;
+  mi.override = overLimit();
   mi.running = true; mi.stop = false; mi.error = '';
   render(true);
   try {
     while (mi.next < mi.batches.length) {
       if (mi.stop) break;
+      if (!mi.override && overLimit()) { mi.error = `Dosažen měsíční limit $${num(S.settings.monthLimitUsd).toFixed(2)}. Zvyšte ho v Nastavení, nebo pokračujte příští měsíc.`; break; }
       const batch = mi.batches[mi.next];
       const r = await miCall(key, batch);
       if (r.split) {
@@ -2014,7 +2117,7 @@ function miPanel() {
   const models = MODELS.map(([v, l]) => `<option value="${v}" ${(mi.model || S.settings.model || MODELS[0][0]) === v ? 'selected' : ''}>${esc(l)}</option>`).join('');
   return `<section class="card"><h2>Zpracovat e-maily z nástroje</h2>
     <p class="small">${plural(mi.convs.length, 'konverzace', 'konverzace', 'konverzací')} v ${plural(mi.batches.length, 'dávce', 'dávkách', 'dávkách')}.
-      Odhad ceny <b>≈ $${est.usd.toFixed(2)} (${money(Math.round(est.usd * 23))})</b>, doba asi ${est.min} min.</p>
+      ${mi.next >= 3 ? 'Odhad celkové ceny podle dosavadních dávek' : 'Odhad ceny'} <b>≈ $${est.usd.toFixed(2)} (${money(Math.round(est.usd * 23))})</b>, doba asi ${est.min} min.</p>
     ${mi.next === 0 && !mi.running ? `<div class="field"><label class="lbl" for="mi-model">Model</label><select class="in" id="mi-model">${models}</select></div>` : ''}
     ${mi.next > 0 || mi.running ? `<div class="bar"><span style="width:${pct}%"></span></div>
       <p class="small">Dávka ${Math.min(mi.next + (mi.running ? 1 : 0), mi.batches.length)} z ${mi.batches.length} · nalezeno ${plural(mi.found.length, 'akce', 'akce', 'akcí')} · zatím $${(mi.usd || 0).toFixed(2)}${mi.skipped ? ` · přeskočeno ${mi.skipped}` : ''}</p>` : ''}
@@ -2222,6 +2325,8 @@ function viewSettings() {
     <span class="tiny">Zpracováno e-mailů: ${num(s.usageCalls)}. Aplikace útratu počítá sama z každé odpovědi Claude. Přesný zůstatek je na console.anthropic.com → Billing.</span>
     <form id="credit" class="stack">
       ${inp('creditUsd', 'Kolik kreditu jste celkem koupili (USD, bez DPH)', s.creditUsd ?? 5, 'text', 'inputmode="decimal"')}
+      ${inp('monthLimitUsd', 'Měsíční limit útraty (USD, prázdné = bez limitu)', s.monthLimitUsd || '', 'text', 'inputmode="decimal" placeholder="např. 1"')}
+      <span class="tiny">Tento měsíc zatím <b>$${monthUsed().toFixed(2)}</b>${num(s.monthLimitUsd) ? ` z limitu $${num(s.monthLimitUsd).toFixed(2)}` : ''}. Po dosažení limitu se aplikace před každým použitím Claude zeptá a import se zastaví.</span>
       <span class="tiny">Když dobijete, přičtěte částku sem. Pod 20 % se v Přehledu objeví upozornění.</span>
       <div class="btn-row"><button class="btn" type="submit">Uložit</button><button class="btn btn-ghost" type="button" data-a="usage-reset">Vynulovat útratu</button></div>
     </form></section>
@@ -2574,7 +2679,7 @@ document.addEventListener('submit', async (ev) => {
       f.reset();
     }
     if (f.id === 'credit') {
-      await setDoc(doc(db, 'settings', 'main'), { creditUsd: num(f.creditUsd.value) || 0 }, { merge: true });
+      await setDoc(doc(db, 'settings', 'main'), { creditUsd: num(f.creditUsd.value) || 0, monthLimitUsd: f.monthLimitUsd.value.trim() === '' ? 0 : num(f.monthLimitUsd.value) }, { merge: true });
       toast('Uloženo');
     }
     if (f.id === 'ai') {
