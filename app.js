@@ -4,7 +4,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, onSnapshot,
-  addDoc, setDoc, getDoc, updateDoc, deleteDoc, serverTimestamp, arrayUnion, arrayRemove, increment,
+  addDoc, setDoc, getDoc, updateDoc, deleteDoc, serverTimestamp, arrayUnion, arrayRemove, increment, runTransaction,
 } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js';
 import { firebaseConfig, ALLOWED_EMAILS } from './config.js';
 
@@ -47,7 +47,7 @@ const MODELS = [
   ['claude-haiku-5-5', 'Haiku 5.5 – nejlevnější'],
   ['claude-opus-5-5', 'Opus 5.5 – nejpřesnější'],
 ];
-const APP_VERSION = '0.11 alfa';
+const APP_VERSION = '0.12 alfa';
 // Ceny Claude API v USD za milion tokenů [vstup, výstup].
 const PRICES = { 'claude-sonnet-5-5': [2, 10], 'claude-haiku-5-5': [0.1, 0.5], 'claude-opus-5-5': [4, 20] };
 const MONTHS = ['leden', 'únor', 'březen', 'duben', 'květen', 'červen', 'červenec', 'srpen', 'září', 'říjen', 'listopad', 'prosinec'];
@@ -315,7 +315,7 @@ const S = {
   user: null, denied: '', loaded: false, events: [], settings: {},
   month: null, selDay: today(), filter: 'vse', search: '', ov: '', ovDay: '',
   mail: { text: '', target: '', busy: false, result: null, error: '' },
-  year: null, pending: false, quick: null, imp: null, web: null, addrQ: {}, mapyErr: 0, sugOpen: {}, travelBusy: '', travelErr: {}, travelTried: new Set(),
+  inbox: [], inboxErr: '', year: null, pending: false, quick: null, imp: null, web: null, addrQ: {}, mapyErr: 0, sugOpen: {}, travelBusy: '', travelErr: {}, travelTried: new Set(),
 };
 let unsubs = [];
 const $app = document.getElementById('app');
@@ -339,8 +339,17 @@ onAuthStateChanged(auth, async (u) => {
     unsubs.push(onSnapshot(collection(db, 'events'), (snap) => {
       S.events = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort(byDate);
       S.loaded = true;
+      autoInbox();
       render();
     }, (err) => toast('Data se nepodařilo načíst: ' + err.message)));
+    // „Nové z pošty“: návrhy, které připravil skript v Gmailu.
+    unsubs.push(onSnapshot(collection(db, 'inbox'), (snap) => {
+      S.inbox = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+      S.inboxErr = '';
+      autoInbox();
+      render();
+    }, (err) => { S.inboxErr = err.message; }));
+    syncAutoPrompt();
   }
   render(true);
 });
@@ -408,7 +417,7 @@ function layout(r) {
   const tab = (n, l, extra = '') => `<a href="#/${n}" ${cur === n ? 'aria-current="page"' : ''} ${n === 'nastaveni' ? 'aria-label="Nastavení"' : ''}>${l}${extra}</a>`;
   const crit = S.events.filter(BUCKET.kriticke).length;
   return `<header class="top"><span class="ver">v${APP_VERSION}</span><div class="top-in">
-    <a class="brand" href="#/prehled"><span class="logo">${icon('note', 18)}</span><span class="brand-tx">Cleo</span></a>
+    <a class="brand" href="#/prehled" aria-label="Cleo – přehled"><span class="logo-box"><picture><source srcset="logo-d.svg" media="(prefers-color-scheme: light)"><img src="logo-l.svg" alt="" width="34" height="37"></picture></span><span class="brand-tx">akce</span></a>
     <nav class="tabs" aria-label="Hlavní navigace">
       ${tab('prehled', 'Přehled', crit ? `<span class="count crit"><span class="sr-only">kritických: </span>${crit}</span>` : '')}
       ${tab('nastaveni', `<span class="tab-ic" aria-hidden="true">${icon('gear', 18)}</span><span class="tab-tx">Nastavení</span>`)}
@@ -580,6 +589,7 @@ function viewOverview() {
       <span class="lamp" aria-hidden="true"></span><b>${n}</b><span>${label}</span></button>`;
   }).join('');
   return `
+  ${inboxHtml()}
   <div class="lights">${tiles}</div>
   ${cr && cr.pct < 20 ? `<p class="warnbox">Kredit Claude dochází: zbývá asi $${cr.left.toFixed(2)} z $${cr.credit.toFixed(2)} (${cr.pct} %). Dobijte ho na console.anthropic.com a v Nastavení upravte celkový kredit.</p>` : ''}
   <div class="ovgrid">
@@ -1111,6 +1121,93 @@ function packHtml(e) {
       <input class="in" id="new-pack" placeholder="Přidat věc jen k této akci…"><button class="btn btn-sm" type="submit">Přidat</button></form>
     <span class="tiny">Výchozí seznamy upravíte v Nastavení.</span>
   </section>`;
+}
+
+
+/* ================= Nové z pošty (skript v Gmailu) ================= */
+// Skript v Gmailu si bere zadání pro Claude odsud, aby četl e-maily stejně jako „Vložit text“.
+async function syncAutoPrompt() {
+  try {
+    const d = await getDoc(doc(db, 'settings', 'auto'));
+    if (!d.exists() || d.data().system !== SYSTEM) await setDoc(doc(db, 'settings', 'auto'), { system: SYSTEM, version: APP_VERSION });
+  } catch (_) { /* bez práv se nic neděje */ }
+}
+const inboxRef = (id) => doc(db, 'inbox', id);
+const inboxR = (it) => { try { return JSON.parse(it.resultJson || '{}'); } catch (_) { return {}; } };
+const inboxBusy = new Set();
+// Nové poptávky z pošty se založí samy (dá se vypnout v Nastavení). Změny u existujících akcí čekají na potvrzení.
+function autoInbox() {
+  if (!S.loaded || S.settings.autoCreate === false) return;
+  S.inbox.filter((it) => it.status === 'new' && it.decision === 'nova' && !inboxBusy.has(it.id)).forEach(async (it) => {
+    inboxBusy.add(it.id);
+    try {
+      const mine = await runTransaction(db, async (tx) => {
+        const snap = await tx.get(inboxRef(it.id));
+        if (!snap.exists() || snap.data().status !== 'new') return false;
+        tx.update(inboxRef(it.id), { status: 'creating' });
+        return true;
+      });
+      if (!mine) return;
+      const id = await inboxCreate(it);
+      await updateDoc(inboxRef(it.id), { status: 'created', eventId: id });
+    } catch (err) {
+      updateDoc(inboxRef(it.id), { status: 'new' }).catch(() => {});
+      console.warn('Založení z pošty se nepovedlo', err);
+    }
+  });
+}
+async function inboxCreate(it) {
+  const R = inboxR(it);
+  const base = newBase();
+  const rows = buildRows(base, R);
+  const next = applyRows(base, rows);
+  next.title = next.title || it.subject || 'Poptávka z e-mailu';
+  next.status = next.status || 'poptavka';
+  next.type = next.type || 'Jiné';
+  next.fee = { method: 'faktura', ...next.fee };
+  next.source = next.source || 'email';
+  if (next.fee.zalohaRequired === 'ne') next.tasks = next.tasks.filter((t) => !/z[aá]loh/i.test(t.label));
+  const at = new Date().toISOString();
+  const email = { at: it.mailAt || at, by: 'automaticky', summary: R.shrnuti || it.subject || 'E-mail', text: clipMail(it.text || '') };
+  const ref = await addDoc(collection(db, 'events'), {
+    ...next, emails: [email], dateHistory: [],
+    history: [{ at, by: 'automaticky', source: 'e-mail', summary: 'Založeno automaticky z e-mailu. ' + (R.shrnuti || ''), changes: rowChanges(rows) }],
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  return ref.id;
+}
+function inboxHtml() {
+  const list = S.inbox.filter((it) => it.status !== 'done');
+  if (!list.length) return '';
+  const fmtAt = (v) => { const d = new Date(v); return isNaN(d) ? '' : `${d.getDate()}. ${d.getMonth() + 1}. ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  const row = (it) => {
+    const R = inboxR(it);
+    const ev = find(it.eventId);
+    const head = it.status === 'created' && ev ? `Nová poptávka založena: <a href="#/akce/${ev.id}">${esc(ev.title)}</a>${isDate(ev.date) ? ` · ${esc(fmtDate(ev.date))}` : ''}`
+      : it.status === 'created' ? 'Nová poptávka založena (akce byla mezitím smazána)'
+      : it.status === 'creating' ? 'Zakládám novou poptávku…'
+      : it.decision === 'uprava' && ev ? `Změna k akci <a href="#/akce/${ev.id}">${esc(ev.title)}</a>${isDate(ev.date) ? ` · ${esc(fmtDate(ev.date))}` : ''}`
+      : 'Nová poptávka – čeká na potvrzení';
+    const btns = it.status === 'created'
+      ? `${ev ? `<a class="btn btn-sm" href="#/akce/${ev.id}">Otevřít</a>` : ''}<button class="btn btn-sm" data-a="inbox-ok" data-v="${it.id}">V pořádku</button>${ev ? `<button class="btn btn-sm btn-ghost" data-a="inbox-undo" data-v="${it.id}">Smazat akci</button>` : ''}`
+      : it.status === 'creating' ? ''
+      : `<button class="btn btn-sm btn-primary" data-a="inbox-open" data-v="${it.id}">${it.decision === 'uprava' ? 'Zobrazit změny' : 'Zobrazit a založit'}</button><button class="btn btn-sm btn-ghost" data-a="inbox-ok" data-v="${it.id}">Zahodit</button>`;
+    return `<li class="inbox-it"><div class="inbox-tx"><b>✉️ ${head}</b>
+      <span class="small">${esc(R.shrnuti || it.summary || '')}</span>
+      <span class="tiny muted">${esc(String(it.from || '').replace(/<.*>/, '').trim())} · ${esc(it.subject || '')} · ${esc(fmtAt(it.mailAt || it.createdAt))}</span></div>
+      <div class="btn-row tight">${btns}</div></li>`;
+  };
+  return `<section class="card inbox"><div class="rowhead"><h2>Nové z pošty <span class="count">${list.length}</span></h2></div><ul class="inbox-list">${list.map(row).join('')}</ul></section>`;
+}
+function autoStatusHtml() {
+  const a = S.settings.auto;
+  if (!a?.at) return '<p class="small muted">Skript v Gmailu zatím neběžel. Návod na zapnutí je v souboru NAVOD-POSTA.</p>';
+  const d = new Date(a.at);
+  const mins = Math.round((Date.now() - d) / 60000);
+  const stale = mins > 60;
+  return `<p class="small">Naposledy: <b>${d.getDate()}. ${d.getMonth() + 1}. ${pad(d.getHours())}:${pad(d.getMinutes())}</b> (před ${mins < 60 ? mins + ' min' : Math.round(mins / 60) + ' h'}) · nových e-mailů ${a.zprav || 0} · akcí ${a.akci || 0} · $${num(a.usd).toFixed(3)}</p>
+    ${a.chyba ? `<p class="notebox">${esc(a.chyba)}</p>` : ''}${a.pozn ? `<p class="tiny muted">${esc(a.pozn)}</p>` : ''}
+    ${stale && !S.settings.autoOff ? '<p class="small t-yellow">Skript víc než hodinu neběžel. Zkontrolujte ho na script.google.com (účet cleohouslistka).</p>' : ''}`;
 }
 
 function viewDetail(e) {
@@ -1900,6 +1997,7 @@ const rowChanges = (use) => use.map((r) => ({ label: r.kind === 'task' ? 'Úkol 
 
 async function applyProposal(btn) {
   const { R, ev, mode, base, rows } = proposal();
+  const inboxId = S.mail.inboxId;
   const on = new Set([...document.querySelectorAll('[data-row]')].filter((c) => c.checked).map((c) => +c.dataset.row));
   const use = rows.filter((_, i) => on.has(i));
   const next = applyRows(base, use);
@@ -1917,6 +2015,7 @@ async function applyProposal(btn) {
       const upd = { ...data, emails: arrayUnion(email), history: arrayUnion(entry), updatedAt: serverTimestamp() };
       if (dateRow && ev.date) upd.dateHistory = arrayUnion({ date: ev.date, start: ev.start || '', reason: reason || 'změna z e-mailu', at });
       await updateDoc(evRef(ev.id), upd);
+      if (inboxId) deleteDoc(inboxRef(inboxId)).catch(() => {});
       S.mail = { text: '', target: '', busy: false, result: null, error: '' };
       toast('Akce upravena');
       location.hash = '#/akce/' + ev.id;
@@ -1931,6 +2030,7 @@ async function applyProposal(btn) {
         ...next, emails: [email], dateHistory: [], history: [{ ...entry, summary: 'Založeno z e-mailu. ' + (R.shrnuti || '') }],
         createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
       });
+      if (inboxId) deleteDoc(inboxRef(inboxId)).catch(() => {});
       S.mail = { text: '', target: '', busy: false, result: null, error: '' };
       toast('Akce založena');
       location.hash = '#/akce/' + ref.id;
@@ -2410,6 +2510,16 @@ function viewSettings() {
       <span class="tiny">Když dobijete, přičtěte částku sem. Pod 20 % se v Přehledu objeví upozornění.</span>
       <div class="btn-row"><button class="btn" type="submit">Uložit</button><button class="btn btn-ghost" type="button" data-a="usage-reset">Vynulovat útratu</button></div>
     </form></section>
+  <section class="card"><h2>Automatické čtení pošty (Gmail)</h2>
+    ${autoStatusHtml()}
+    ${S.inboxErr ? '<p class="notebox">Aplikace nemá přístup k „Nové z pošty“. Doplňte pravidla databáze podle návodu (krok 6).</p>' : ''}
+    <form id="auto-set" class="stack">
+      <label class="chk"><input type="checkbox" name="autoCreate" ${S.settings.autoCreate === false ? '' : 'checked'}> Nové poptávky z e-mailů zakládat rovnou (jinak čekají na potvrzení)</label>
+      <label class="chk"><input type="checkbox" name="autoOff" ${S.settings.autoOff ? 'checked' : ''}> Automatiku dočasně vypnout</label>
+      <button class="btn" type="submit">Uložit</button>
+    </form>
+    <span class="tiny">Skript běží v účtu Google cleohouslistka@gmail.com každých 15 minut. Útrata se počítá do měsíčního limitu výše.</span>
+  </section>
   <section class="card"><h2>Mapy.com (hledání míst)</h2>
     <form id="mapy" class="stack">
       ${inp('mapyKey', 'API klíč z developer.mapy.com', s.mapyKey || '', 'text', 'autocomplete="off" spellcheck="false" placeholder="vložte klíč"')}
@@ -2532,6 +2642,16 @@ document.addEventListener('click', async (ev) => {
       const c = S.month || { y: n.getFullYear(), m: n.getMonth() };
       if (!d) { S.month = null; } else { const x = new Date(c.y, c.m + d, 1); S.month = { y: x.getFullYear(), m: x.getMonth() }; }
       render(true);
+    }
+    if (a === 'inbox-ok') await deleteDoc(inboxRef(el.dataset.v));
+    if (a === 'inbox-undo') {
+      const it = S.inbox.find((x) => x.id === el.dataset.v);
+      const ev = it && find(it.eventId);
+      if (ev && confirm(`Smazat akci „${ev.title}“, kterou skript založil z e-mailu?`)) { await deleteDoc(evRef(ev.id)); await deleteDoc(inboxRef(it.id)); toast('Smazáno'); }
+    }
+    if (a === 'inbox-open') {
+      const it = S.inbox.find((x) => x.id === el.dataset.v);
+      if (it) { S.mail = { text: it.text || '', target: '', busy: false, result: inboxR(it), error: '', inboxId: it.id }; location.hash = '#/email'; }
     }
     if (a === 'inst' && e) {
       const cur = instrOf(e);
@@ -2783,6 +2903,10 @@ document.addEventListener('submit', async (ev) => {
       await updateDoc(evRef(e.id), { packExtra: arrayUnion(label) });
       f.reset();
       setTimeout(() => { render(true); document.getElementById('new-pack')?.focus(); }, 30);
+    }
+    if (f.id === 'auto-set') {
+      await setDoc(doc(db, 'settings', 'main'), { autoCreate: f.elements.autoCreate.checked, autoOff: f.elements.autoOff.checked }, { merge: true });
+      toast('Uloženo');
     }
     if (f.id === 'pack-set') {
       const lines = (n) => f.elements[n].value.split('\n').map((x) => x.trim()).filter(Boolean);
