@@ -52,7 +52,7 @@ const MODELS = [
   ['claude-haiku-5-5', 'Haiku 5.5 – nejlevnější'],
   ['claude-opus-5-5', 'Opus 5.5 – nejpřesnější'],
 ];
-const APP_VERSION = '0.15 alfa';
+const APP_VERSION = '0.15.1 alfa';
 // Ceny Claude API v USD za milion tokenů [vstup, výstup].
 const PRICES = { 'claude-sonnet-5-5': [2, 10], 'claude-haiku-5-5': [0.1, 0.5], 'claude-opus-5-5': [4, 20] };
 const MONTHS = ['leden', 'únor', 'březen', 'duben', 'květen', 'červen', 'červenec', 'srpen', 'září', 'říjen', 'listopad', 'prosinec'];
@@ -158,6 +158,7 @@ const byDate = (a, b) => (sortDate(a) || '0000').localeCompare(sortDate(b) || '0
 const FREE_RE = /^\s*(zdarma|free|0{3,})\s*$/i;
 const isFree = (e) => !!e.fee?.free;
 // Doprava je SOUČÁSTÍ ceny (klient platí honorář, z něj jde doprava řidiči). Akce zdarma: klient neplatí nic.
+const neg = (n) => (num(n) ? '−' + money(n) : money(0));
 const total = (e) => (isFree(e) ? 0 : num(e.fee?.honorar));
 const paid = (e) => (e.status === 'zaplaceno' ? total(e) : e.fee?.zalohaPaid ? num(e.fee?.zaloha) : 0);
 const costsSum = (e) => (e.costs || []).reduce((a, c) => a + num(c.amount), 0);
@@ -675,8 +676,8 @@ function viewOverview() {
           <thead><tr><th></th><th>Přijato</th><th>Ještě přijde</th></tr></thead>
           <tbody>
             <tr><th>Od klientů</th><td><b>${money(sum.recv)}</b></td><td>${money(sum.due)}</td></tr>
-            <tr><th>Doprava řidiči</th><td>−${money(sum.drvPaid)}</td><td>−${money(sum.drvDue)}</td></tr>
-            <tr><th>Výdaje k akcím</th><td colspan="2">−${money(costs)}${sum.freeTravel ? ` <span class="tiny">(vč. dopravy u akcí zdarma ${money(sum.freeTravel)})</span>` : ''}</td></tr>
+            <tr><th>Doprava řidiči</th><td>${neg(sum.drvPaid)}</td><td>${neg(sum.drvDue)}</td></tr>
+            <tr><th>Výdaje k akcím</th><td colspan="2">${neg(costs)}${sum.freeTravel ? ` <span class="tiny">(vč. dopravy u akcí zdarma ${money(sum.freeTravel)})</span>` : ''}</td></tr>
             <tr class="tot"><th>Čistě za hraní</th><td colspan="2"><b>${money(net)}</b></td></tr>
           </tbody>
         </table>
@@ -1468,14 +1469,13 @@ function viewDetail(e) {
   const mails = (e.emails || []).slice().sort((a, b) => (b.at || '').localeCompare(a.at || ''));
   const z = e.status === 'zruseno';
   return `
-  <div class="row"><a class="btn btn-icon" href="#/prehled" aria-label="Zpět na přehled">${icon('back')}</a>
+  <div class="dhead">
+  <div class="row dbar"><a class="btn btn-icon" href="#/prehled" aria-label="Zpět na přehled">${icon('back')}</a>
     <div class="btn-row tight"><a class="btn btn-sm" href="#/email?akce=${e.id}" title="E-mail, zprávu nebo odpověď z Googlu – Claude z ní doplní údaje">${icon('mail', 15)} Vložit text</a>
     <a class="btn btn-sm" href="${googleUrl(e)}" target="_blank" rel="noopener" title="Zdarma: otevře Google. Odpověď zkopírujte do Vložit text.">G Google</a>
     <button class="btn btn-sm" data-a="web-lookup" title="Claude prohledá internet sám">🔎 Vyhledat (1–3 Kč)</button>
     <button class="btn btn-sm" data-a="draft" title="Claude projde všechny e-maily akce, napíše, na co se čeká, a připraví e-mail klientovi (asi 1 Kč)">✉ Připravit e-mail</button>
     <button class="btn btn-sm" data-a="print" title="Vytisknout souhrn akce na jednu A4 do auta">🖨 Tisk</button></div></div>
-
-  <section class="card hero">
     <div class="hero-head">
       <div class="title-wrap">${S.editTitle === e.id ? F.area('title', e.title, 'Název akce', 'h1' + (z ? ' strike' : ''))
         : `<h1 class="ev-h1 ${z ? 'strike' : ''}"><span>${esc(e.title || 'Bez názvu')}</span><span class="title-suf">${titleSuffix(e)}</span></h1><button class="btn btn-icon btn-sm edit-title" data-a="edit-title" aria-label="Upravit název" title="Upravit název">✎</button>`}</div>
@@ -1485,6 +1485,9 @@ function viewDetail(e) {
         <select class="ix chipsel ${(STATUS[e.status] || STATUS.poptavka).cls}" data-c="status" aria-label="Stav">${Object.entries(STATUS).map(([k, s2]) => `<option value="${k}" ${k === e.status ? 'selected' : ''}>${s2.label}</option>`).join('')}</select>
       </div>
     </div>
+  </div>
+
+  <section class="card hero">
     ${heroSummary(e)}
     ${(() => { const nd = nudgeOf(e); return nd ? `<div class="nudge-line"><span class="small">${esc(nudgeText(e, nd))}</span><span class="btn-row tight">${nudgeBtns(e, nd)}</span></div>` : ''; })()}
     ${lv === 'crit' && crit.length || soft.length ? `<div class="issues">

@@ -761,9 +761,9 @@ h1 { text-transform: uppercase; letter-spacing: .12em; font-weight: 600; }
 }
 /* Řádky tlačítek se na úzkém displeji zalamují (nevytékají do strany). */
 .btn-row { flex-wrap: wrap; }
-.split-main > .row:first-child { align-items: flex-start; flex-wrap: nowrap; }
-.split-main > .row:first-child .btn-row { justify-content: flex-end; }
-.split-main > .row:first-child .btn-row.tight { flex: 1 1 0; min-width: 0; }
+.dbar { align-items: flex-start; flex-wrap: nowrap; }
+.dbar .btn-row { justify-content: flex-end; }
+.dbar .btn-row.tight { flex: 1 1 0; min-width: 0; }
 @media (max-width: 640px) { .hero-head .tags { justify-content: flex-start; } }
 
 /* ================= v0.15 ================= */
@@ -820,3 +820,17 @@ h1 { text-transform: uppercase; letter-spacing: .12em; font-weight: 600; }
 .edit-title { flex: none; opacity: .55; }
 .edit-title:hover, .edit-title:focus-visible { opacity: 1; }
 @media (max-width: 640px) { .ev-h1 { font-size: 20px; } }
+
+/* v0.15.1 – přehled bez mezery vlevo; v detailu zakotvená hlavička (zpět, tlačítka, název, stav) */
+@media (min-width: 1000px) { .ovgrid { grid-template-rows: auto 1fr; } .ovgrid > .ovside { grid-row: 2; align-self: start; } }
+.dhead { position: sticky; top: var(--toph); z-index: 8; margin: -16px 0 0; padding: 12px 0 10px; display: flex; flex-direction: column; gap: 10px;
+  background: color-mix(in srgb, var(--bg) 94%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+.dhead .hero-head { padding: 0 4px; }
+@media (max-width: 640px) {
+  .dbar .btn-row.tight { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .dbar .btn-row.tight::-webkit-scrollbar { display: none; }
+  .dhead { gap: 8px; padding: 10px 0 8px; }
+  .dhead .ev-h1 { font-size: 18px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .dhead .tags { flex-wrap: nowrap; width: 100%; }
+  .dhead .tags .chipsel { flex: 1 1 0; min-width: 0; }
+}
