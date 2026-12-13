@@ -1,6 +1,6 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js';
 import {
-  getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, onAuthStateChanged, signOut,
+  getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut,
 } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, onSnapshot,
@@ -38,7 +38,7 @@ const FIELDS = [
   ['title', 'Název'], ['type', 'Typ'], ['status', 'Stav'], ['date', 'Datum'], ['dateApprox', 'Přibližný termín'], ['arrive', 'Být na místě'], ['start', 'Začátek'], ['end', 'Konec'],
   ['departure', 'Odjezd'], ['ceremony', 'Obřad'], ['source', 'Odkud přišla'], ['place', 'Místo'], ['address', 'Adresa'], ['spot', 'Kde přesně hraje'],
   ['parking', 'Parkování a vykládka'], ['planB', 'Plán B při dešti'],
-  ['fee.honorar', 'Honorář'], ['fee.free', 'Zdarma'], ['fee.cestovne', 'Cestovné'], ['fee.zaloha', 'Záloha'], ['fee.zalohaRequired', 'Záloha potřeba'], ['fee.method', 'Způsob platby'],
+  ['fee.honorar', 'Honorář'], ['fee.free', 'Zdarma'], ['fee.cestovne', 'Doprava'], ['fee.zaloha', 'Záloha'], ['fee.zalohaRequired', 'Záloha potřeba'], ['fee.method', 'Způsob platby'],
   ['fee.invoice', 'Číslo faktury'],
   ...INFO.map(([k, l]) => ['info.' + k, l]),
 ];
@@ -52,7 +52,7 @@ const MODELS = [
   ['claude-haiku-5-5', 'Haiku 5.5 – nejlevnější'],
   ['claude-opus-5-5', 'Opus 5.5 – nejpřesnější'],
 ];
-const APP_VERSION = '0.13 alfa';
+const APP_VERSION = '0.14 alfa';
 // Ceny Claude API v USD za milion tokenů [vstup, výstup].
 const PRICES = { 'claude-sonnet-5-5': [2, 10], 'claude-haiku-5-5': [0.1, 0.5], 'claude-opus-5-5': [4, 20] };
 const MONTHS = ['leden', 'únor', 'březen', 'duben', 'květen', 'červen', 'červenec', 'srpen', 'září', 'říjen', 'listopad', 'prosinec'];
@@ -157,7 +157,8 @@ const sortDate = (e) => (isDate(e.date) ? e.date : approxStart(e));
 const byDate = (a, b) => (sortDate(a) || '0000').localeCompare(sortDate(b) || '0000') || (a.start || '').localeCompare(b.start || '');
 const FREE_RE = /^\s*(zdarma|free|0{3,})\s*$/i;
 const isFree = (e) => !!e.fee?.free;
-const total = (e) => num(e.fee?.honorar) + num(e.fee?.cestovne);
+// Doprava je SOUČÁSTÍ ceny (klient platí honorář, z něj jde doprava řidiči). Akce zdarma: klient neplatí nic.
+const total = (e) => (isFree(e) ? 0 : num(e.fee?.honorar));
 const paid = (e) => (e.status === 'zaplaceno' ? total(e) : e.fee?.zalohaPaid ? num(e.fee?.zaloha) : 0);
 const costsSum = (e) => (e.costs || []).reduce((a, c) => a + num(c.amount), 0);
 const needsEet = (e) => ONSITE.includes(e.fee?.method) && e.status === 'zaplaceno' && !e.fee?.eet;
@@ -259,10 +260,14 @@ function cat(e) {
   catCache.set(e, c);
   return c;
 }
+// Poslední aktivita u akce (poslední e-mail nebo úprava). „Bez odpovědi“ déle než půl roku → zrušeno.
+const tsMs = (v) => (!v ? 0 : typeof v.toMillis === 'function' ? v.toMillis() : typeof v === 'string' ? Date.parse(v) || 0 : v.seconds ? v.seconds * 1000 : 0);
+const lastActivity = (e) => Math.max(tsMs(e.updatedAt), tsMs(e.createdAt), ...(e.emails || []).map((m) => tsMs(m.at)), 0);
+const staleGhost = (e) => { const t = lastActivity(e); return t > 0 && Date.now() - t > 182 * 86400000; };
 function catCalc(e) {
   if (e.status === 'zruseno') return 'cancel';
   // Bez odpovědi: eviduje se, ale nesvítí červeně. Když termín proběhl, patří mezi zrušené.
-  if (e.status === 'bezodpovedi') return isPast(e) ? 'cancel' : 'ghost';
+  if (e.status === 'bezodpovedi') return isPast(e) || staleGhost(e) ? 'cancel' : 'ghost';
   // Zaplaceno a den akce už nastal: hotovo. (Zaplaceno předem zůstává v plánu, dokud se neodehraje.)
   if (e.status === 'zaplaceno' && isDate(e.date) && e.date <= today()) return 'done';
   // Zaplaceno bez data (a bez přibližného termínu v budoucnu): hotovo.
@@ -440,10 +445,11 @@ function layout(r) {
 
 function viewLogin() {
   return `<div class="login"><div class="card">
-    <span class="logo">${icon('note', 18)}</span>
-    <h1 class="brand-tx">Cleo</h1>
+    <span class="logo-box big"><picture><source srcset="logo-d.svg" media="(prefers-color-scheme: light)"><img src="logo-l.svg" alt="Cleo" width="52" height="57"></picture></span>
     <p class="muted small">Soukromá aplikace. Přihlaste se Google účtem, který má přístup.</p>
     ${S.denied ? `<p class="small err">Účet ${esc(S.denied)} do aplikace nemá přístup. Klikněte znovu a vyberte jiný Google účet.</p>` : ''}
+    ${S.loginMsg ? `<p class="small err">${esc(S.loginMsg)}</p>` : ''}
+    ${navigator.standalone ? '<p class="tiny muted">Na iPhonu se z ikony na ploše přihlašuje špatně. Když to nepůjde, otevřete aplikaci v Safari.</p>' : ''}
     <button class="btn btn-primary" data-a="login">Přihlásit přes Google</button>
     <span class="tiny">v${APP_VERSION}</span>
   </div></div>`;
@@ -500,7 +506,7 @@ function evCard(e, active = false) {
   const ces = num(e.fee?.cestovne);
   const price = z ? ''
     : isFree(e) ? `<span class="pr-main pr-free">Zdarma</span>${ces ? `<span class="pr-sub">doprava ${money(ces)}</span>` : ''}`
-    : hon ? `<span class="pr-main">${money(hon)}</span>${ces ? `<span class="pr-sub">s dopravou ${money(hon + ces)}</span>` : ''}`
+    : hon ? `<span class="pr-main">${money(hon)}</span>${ces ? `<span class="pr-sub">z toho doprava ${money(ces)}</span>` : ''}`
     : `<span class="pr-none">cena ?</span>${ces ? `<span class="pr-sub">doprava ${money(ces)}</span>` : ''}`;
   const flag = c === 'red' ? `<span class="flag" title="Urgentně doplnit">${ICON_WARN}</span>` : c === 'yellow' ? `<span class="flag" title="Doplnit údaje">${ICON_ASK}</span>` : c === 'ghost' ? `<span class="flag" title="Bez odpovědi">${ICON_ASK_O}</span>` : '<span class="flag"></span>';
   return `<div class="evrow">${flag}<a class="ev c-${tone(e)} ${active ? 'active' : ''}" href="#/akce/${e.id}" ${active ? 'aria-current="true"' : ''}>
@@ -591,11 +597,11 @@ function nextEvent() {
 function nextBoxHtml() {
   const e = nextEvent();
   if (!e) return '';
-  const sch = e.schedule?.length ? e.schedule : autoSchedule(e);
+  const sch = timelineItems(e);
   const others = (e.contacts || []).filter((c) => c.phone).slice(1, 4);
   return `<section class="card nextbox" data-href="#/akce/${e.id}" tabindex="0" role="link" aria-label="Nejbližší akce: ${esc(e.title)} – otevřít detail">
     <div class="rowhead"><h2>Nejbližší akce</h2><span class="tiny">klikněte pro detail</span></div>
-    <div class="herotop"><div class="herotx"><div class="nb-title">${esc(e.title)}</div>${heroSummary(e)}</div>${heroPrice(e)}</div>
+    <div class="nb-title">${esc(e.title)}</div>${heroSummary(e)}
     ${others.length ? `<div class="nb-sub"><span class="hl">Další kontakty</span>${others.map((c) => `<span>${esc(c.name || '')}${c.role ? ' (' + esc(c.role) + ')' : ''} <a href="tel:${esc(c.phone.replace(/\s/g, ''))}">${esc(c.phone)}</a></span>`).join('')}</div>` : ''}
     ${sch.length ? `<div class="nb-sub"><span class="hl">Harmonogram</span><div class="nb-plan">${sch.map((x) => `<div><span class="t">${esc(x.time || '')}</span><span>${esc(x.what || '')}${x.music ? ' · ' + esc(x.music) : ''}</span></div>`).join('')}</div></div>` : ''}
   </section>`;
@@ -606,17 +612,19 @@ function viewOverview() {
   const t = today();
   const y = S.year || +t.slice(0, 4);
   const yearEv = S.events.filter((e) => (e.date || '').startsWith(String(y)) && e.status !== 'zruseno' && e.status !== 'poptavka');
-  // Peníze zvlášť za hraní a za dopravu (doprava jen pokrývá auto, není to výdělek).
-  const split = (e) => {
-    const hon = num(e.fee?.honorar);
-    const ces = num(e.fee?.cestovne);
-    if (e.status === 'zaplaceno') return { ph: hon, pc: ces, hon, ces };
-    const z = e.fee?.zalohaPaid ? num(e.fee?.zaloha) : 0;
-    return { ph: Math.min(z, hon), pc: Math.max(0, z - hon), hon, ces };
-  };
-  const sum = { ph: 0, pc: 0, eh: 0, ec: 0 };
-  yearEv.forEach((e) => { const x = split(e); sum.ph += x.ph; sum.pc += x.pc; sum.eh += x.hon - x.ph; sum.ec += x.ces - x.pc; });
-  const costs = yearEv.reduce((s2, e) => s2 + costsSum(e), 0);
+  // Od klientů (doprava je v ceně) → minus doprava řidičům → minus výdaje. U akcí zdarma je doprava náklad.
+  const sum = { recv: 0, due: 0, drvPaid: 0, drvDue: 0, freeTravel: 0 };
+  yearEv.forEach((e) => {
+    const T = total(e);
+    const P = Math.min(T, paid(e));
+    const C = num(e.fee?.cestovne);
+    sum.recv += P; sum.due += T - P;
+    if (isFree(e)) sum.freeTravel += C;
+    else if (e.status === 'zaplaceno') sum.drvPaid += C;
+    else sum.drvDue += C;
+  });
+  const costs = yearEv.reduce((s2, e) => s2 + costsSum(e), 0) + sum.freeTravel;
+  const net = sum.recv + sum.due - sum.drvPaid - sum.drvDue - costs;
   const cr = creditInfo();
   const tiles = OV.map(([k, cls, label]) => {
     const n = S.events.filter(BUCKET[k]).length;
@@ -627,8 +635,8 @@ function viewOverview() {
   ${inboxHtml()}
   <div class="lights">${tiles}</div>
   ${cr && cr.pct < 20 ? `<p class="warnbox">Kredit Claude dochází: zbývá asi $${cr.left.toFixed(2)} z $${cr.credit.toFixed(2)} (${cr.pct} %). Dobijte ho na console.anthropic.com a v Nastavení upravte celkový kredit.</p>` : ''}
-  <div class="ovgrid">
-    <div class="ovmain">${nextBoxHtml()}<section class="card" id="ov-list">${overviewList()}</section></div>
+  ${(() => { const nb = nextBoxHtml(); return `<div class="ovgrid ${nb ? 'has-next' : ''}">
+    <div class="ovmain">${nb}<section class="card" id="ov-list">${overviewList()}</section></div>`; })()}
     <div class="ovside">
       ${monthGrid('ovday', S.ovDay, true)}
       <section class="card">
@@ -638,13 +646,13 @@ function viewOverview() {
         <table class="mtable">
           <thead><tr><th></th><th>Přijato</th><th>Ještě přijde</th></tr></thead>
           <tbody>
-            <tr><th>Za hraní</th><td><b>${money(sum.ph)}</b></td><td>${money(sum.eh)}</td></tr>
-            <tr><th>Doprava</th><td>${money(sum.pc)}</td><td>${money(sum.ec)}</td></tr>
-            <tr><th>Výdaje k akcím</th><td colspan="2">−${money(costs)}</td></tr>
-            <tr class="tot"><th>Čistě za hraní</th><td colspan="2"><b>${money(sum.ph + sum.eh - costs)}</b> <span class="tiny">(přijato + přijde − výdaje)</span></td></tr>
+            <tr><th>Od klientů</th><td><b>${money(sum.recv)}</b></td><td>${money(sum.due)}</td></tr>
+            <tr><th>Doprava řidiči</th><td>−${money(sum.drvPaid)}</td><td>−${money(sum.drvDue)}</td></tr>
+            <tr><th>Výdaje k akcím</th><td colspan="2">−${money(costs)}${sum.freeTravel ? ` <span class="tiny">(vč. dopravy u akcí zdarma ${money(sum.freeTravel)})</span>` : ''}</td></tr>
+            <tr class="tot"><th>Čistě za hraní</th><td colspan="2"><b>${money(net)}</b></td></tr>
           </tbody>
         </table>
-        <span class="tiny">Pro daně a limit paušální daně se do příjmů počítá i doprava, kterou fakturujete. Export pro Evidenci příjmů ji proto obsahuje.</span>
+        <span class="tiny">Doprava je součástí ceny. Pro daně se do příjmů počítá celá částka od klientů (export pro Evidenci příjmů).</span>
       </section>
     </div>
   </div>`;
@@ -713,18 +721,33 @@ const contactEdit = (c = {}, needPhone = false) => `<div class="irow contact">
   <span class="wb"><input class="ix" data-k="social" value="${esc(c.social)}" placeholder="FB / IG" aria-label="Facebook nebo Instagram">${/^https?:\/\//.test(c.social || '') ? `<a class="ic-btn" href="${esc(c.social)}" target="_blank" rel="noopener" aria-label="Otevřít profil">${icon('right', 15)}</a>` : ''}</span>
   ${delBtn('kontakt')}
 </div>`;
-const planEdit = (p = {}) => `<div class="irow plan ${p.auto ? 'auto' : ''}">
+const planEdit = (p = {}) => `<div class="irow plan tl-row ${p.auto ? 'auto' : ''}"><span class="tl-dot" aria-hidden="true"></span>
   <input class="ix time" data-k="time" type="time" value="${esc(p.time)}" aria-label="Čas">
   <input class="ix strong" data-k="what" value="${esc(p.what)}" placeholder="Co se děje" aria-label="Co se děje">
   <input class="ix small" data-k="music" value="${esc(p.music)}" placeholder="hudba" aria-label="Hudba">${delBtn('řádek')}</div>`;
 const costEdit = (c = {}) => `<div class="irow cost">
   <input class="ix" data-k="label" value="${esc(c.label)}" placeholder="Za co / komu" aria-label="Za co">
   <input class="ix num" data-k="amount" inputmode="decimal" value="${esc(c.amount)}" placeholder="Kč" aria-label="Částka">${delBtn('výdaj')}</div>`;
-// Harmonogram sestavený z časů akce, když vlastní chybí.
-function autoSchedule(d) {
-  const rows = [['arrive', 'Příjezd na místo'], ['start', 'Začátek hraní'], ['end', 'Konec hraní']]
-    .filter(([k]) => isTime(d[k])).map(([k, what]) => ({ time: d[k], what, music: '', auto: true }));
-  return rows;
+
+// Časová osa akce: odjezd → na místě → začátek → (vlastní body harmonogramu) → konec.
+const MAIN_TIMES = [['departure', 'Odjezd'], ['arrive', 'Na místě'], ['start', 'Začátek hraní'], ['end', 'Konec hraní']];
+const AUTO_WHAT = new Set(['Odjezd', 'Příjezd na místo', 'Na místě', 'Začátek hraní', 'Konec hraní']);
+const customPlan = (d) => (d.schedule || []).filter((x) => !AUTO_WHAT.has((x.what || '').trim()));
+function timelineItems(d) {
+  const main = MAIN_TIMES.filter(([k]) => isTime(d[k])).map(([k, l]) => ({ time: d[k], what: l, music: '', main: k }));
+  return [...main, ...customPlan(d).filter((x) => x.time || x.what)].sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
+}
+function timelineHtml(d, F) {
+  const rank = { departure: 0, arrive: 1, start: 2, end: 9 };
+  // Řadí se podle času; hlavní řádek bez času drží své místo vůči ostatním hlavním.
+  let last = '';
+  const main = MAIN_TIMES.map(([k, l]) => { const t = isTime(d[k]) ? d[k] : ''; const key = t || last; if (t) last = t; return { k, l, t, key, r: rank[k] }; });
+  const items = [...main.map((m) => ({ ...m, type: 'main' })), ...customPlan(d).map((x) => ({ ...x, type: 'plan', key: x.time || '99', r: 5 }))]
+    .sort((a, b) => (a.key || '').localeCompare(b.key || '') || a.r - b.r);
+  const dep = d.departureAuto && d.departure ? '<span class="tiny muted">spočítáno z cesty</span>' : '';
+  return items.map((it) => (it.type === 'main'
+    ? `<div class="tl-row main"><span class="tl-dot" aria-hidden="true"></span>${F.input(it.k, d[it.k], '', 'time', 'time ' + (it.k === 'arrive' ? (d.arrive || d.start ? '' : 'need') : ''))}<span class="tl-lbl">${it.l}${it.k === 'departure' && dep ? ' ' + dep : ''}</span><span></span><span></span></div>`
+    : planEdit(it))).join('');
 }
 
 // Pole formuláře: v detailu se ukládají hned (data-f), v Nové akci až tlačítkem (name).
@@ -751,7 +774,6 @@ function eventRows(d, mode) {
   const addr = d.address || d.place || '';
   const cs = d.contacts?.length ? d.contacts : [{}];
   const needPhone = !cs.some((c) => c.phone);
-  const sched = d.schedule?.length ? d.schedule : autoSchedule(d);
   const ti = D ? timeIssues(d) : [];
   const left = isDate(d.date) ? daysTo(d.date) : null;
   const soon = left === 0 ? 'dnes' : left === 1 ? 'zítra' : left > 1 ? `za ${left} dní` : left < 0 ? 'proběhlo' : '';
@@ -759,7 +781,7 @@ function eventRows(d, mode) {
   const BS = D ? boxStates(d) : null;
   const extraInfo = [['spot', 'Kde hraje'], ['parking', 'Parkování'], ['planB', 'Plán B']].filter(([k]) => k !== 'planB' || d[k]);
   return `
-  <section class="card rowcard ${BS?.kde ? 'hasbx' : ''}">${bxHtml(BS?.kde)}
+  <section class="card rowcard ${stCls(BS?.kde)}">
     <div class="rowhead"><h2>Kde</h2></div>
     <div class="kde ${D && addr ? 'withmap' : ''}">
       <div class="kde-f">
@@ -770,7 +792,7 @@ function eventRows(d, mode) {
         ${D && d.address && !isPreciseAddr(d) ? `<div class="hint t-red">Tohle je jen obec nebo místo bez čísla. Doplňte ulici a číslo, vyberte místo z návrhů, nebo <button class="linkbtn" data-a="addr-ok">potvrďte, že adresa stačí</button>.</div>` : ''}
         ${D ? `<div id="addr-sug">${addrSugHtml(d)}</div><div id="addr-check">${addrCheckHtml(d)}</div><div id="travel-line" class="small">${travelLine(d)}</div>`
           : `<input type="hidden" name="travelKm" value="${esc(d.travel?.km ?? '')}"><input type="hidden" name="travelMin" value="${esc(d.travel?.min ?? '')}"><input type="hidden" name="travelRate" value="${esc(d.travel?.rate ?? '')}"><input type="hidden" name="travelHr" value="${esc(d.travel?.hr ?? '')}">
-            <div class="row" style="justify-content:flex-start"><button type="button" class="btn btn-sm" data-a="travel-form">Spočítat cestovné</button><span class="small" id="travel-out">${d.travel?.km ? '🚗 ' + travelText(d.travel) : ''}</span></div>`}
+            <div class="row" style="justify-content:flex-start"><button type="button" class="btn btn-sm" data-a="travel-form">Spočítat dopravu</button><span class="small" id="travel-out">${d.travel?.km ? travelText(d.travel) : ''}</span></div>`}
       </div>
       ${D && addr ? `<a class="mapthumb" href="${mapsDir(addr, d.geo)}" target="_blank" rel="noopener" title="Otevřít navigaci v Google Maps">
         <iframe title="Mapa" loading="lazy" tabindex="-1" referrerpolicy="no-referrer-when-downgrade" src="${mapsEmbed(d.geo ? `${d.geo.lat},${d.geo.lon}` : addr)}"></iframe>
@@ -778,41 +800,33 @@ function eventRows(d, mode) {
     </div>
   </section>
 
-  <section class="card rowcard ${BS?.kdy ? 'hasbx' : ''}">${bxHtml(BS?.kdy)}
-    <div class="rowhead"><h2>Kdy${soon && !z ? ` <span class="soon">${soon}</span>` : ''}</h2>
+  <section class="card rowcard ${stCls(BS?.kdy)}">
+    <div class="rowhead"><h2>Kdy a harmonogram${soon && !z ? ` <span class="soon">${soon}</span>` : ''}</h2>
       ${D && isDate(d.date) && !z ? `<a class="btn btn-sm" href="${esc(gcalLink(d))}" target="_blank" rel="noopener" data-a="gcal">${ICON_CAL} Google Kalendář</a>` : ''}</div>
-    <div class="cells five">
+    <div class="kdy-date">
       ${cell('Datum', F.input('date', d.date, '', 'date', need(isDate(d.date))))}
-      ${cell('Na místě', F.input('arrive', d.arrive, '', 'time', need(d.arrive || d.start)))}
-      ${cell('Hraní od', F.input('start', d.start, '', 'time'))}
-      ${cell('Hraní do', F.input('end', d.end, '', 'time'))}
-      ${cell('Odjezd', F.input('departure', d.departure, '', 'time'))}
+      ${!isDate(d.date) ? `<label class="approx-row"><span class="small">Přesné datum zatím není? Přibližně:</span>
+        <input class="ix approx-in" ${D ? `data-f="dateApprox" data-v="${esc(approxInput(d.dateApprox))}"` : 'name="dateApprox" id="f-dateApprox"'} value="${esc(approxInput(d.dateApprox))}" placeholder="2027 nebo 5/2027" aria-label="Přibližný termín"></label>` : ''}
     </div>
-    ${!isDate(d.date) ? `<label class="approx-row"><span class="small">Přesné datum zatím není? Přibližně:</span>
-      <input class="ix approx-in" ${D ? `data-f="dateApprox" data-v="${esc(approxInput(d.dateApprox))}"` : 'name="dateApprox" id="f-dateApprox"'} value="${esc(approxInput(d.dateApprox))}" placeholder="2027 nebo 5/2027" aria-label="Přibližný termín"></label>` : ''}
+    <div class="timeline ilist" data-list="schedule" id="rows-plan">${timelineHtml(d, F)}</div>
+    ${addBtn('schedule', 'Přidat bod harmonogramu')}
     ${ti.map((x) => `<div class="hint t-red">⚠ ${esc(x)}</div>`).join('')}
     ${(d.dateHistory || []).map((h) => `<span class="oldterm"><s>${esc(fmtDate(h.date))}${h.start ? ' ' + esc(h.start) : ''}</s> · ${esc(h.reason || 'bez udání důvodu')}</span>`).join('')}
     ${D ? '' : `<div id="clash">${clashHtml(clashes(d.date, d.id))}</div>`}
   </section>
 
-  <section class="card rowcard ${BS?.kontakt ? 'hasbx' : ''}">${bxHtml(BS?.kontakt)}
+  <section class="card rowcard ${stCls(BS?.kontakt)}">
     <div class="rowhead"><h2>Kontakt</h2>${needPhone ? '<span class="tiny t-red">chybí telefon</span>' : ''}</div>
     <div class="chead" aria-hidden="true"><span>Jméno</span><span>Role</span><span>Telefon</span><span>E-mail</span><span>FB / IG</span><span></span></div>
     <div class="ilist" data-list="contacts" id="rows-contact">${cs.map((c) => contactEdit(c, needPhone)).join('')}</div>
     ${addBtn('contacts', 'Další kontakt')}
   </section>
 
-  <section class="card rowcard ${BS?.plan ? 'hasbx' : ''}">${bxHtml(BS?.plan)}
-    <div class="rowhead"><h2>Harmonogram</h2>${!d.schedule?.length && sched.length ? '<span class="tiny">sestaveno z časů akce, upravte podle potřeby</span>' : ''}</div>
-    <div class="ilist" data-list="schedule" id="rows-plan">${(sched.length ? sched : [{}]).map(planEdit).join('')}</div>
-    ${addBtn('schedule', 'Přidat řádek')}
-  </section>
-
-  <section class="card rowcard ${BS?.penize ? 'hasbx' : ''}">${bxHtml(BS?.penize)}
-    <div class="rowhead"><h2>Peníze</h2>${D && !z ? `<span class="small">Celkem <b>${money(total(d))}</b> · zbývá přijmout <b>${money(total(d) - paid(d))}</b></span>` : ''}</div>
+  <section class="card rowcard ${stCls(BS?.penize)}">
+    <div class="rowhead"><h2>Peníze</h2>${D && !z && !isFree(d) ? `<span class="small">Cena <b>${money(total(d))}</b>${num(fee.cestovne) ? ` (z toho doprava ${money(num(fee.cestovne))})` : ''} · zbývá přijmout <b>${money(Math.max(0, total(d) - paid(d)))}</b></span>` : ''}</div>
     <div class="cells money6">
       ${cell('Honorář', `<span class="wb">${F.input('fee.honorar', honVal, 'doplnit', 'text', 'num ' + (isFree(d) ? 'free' : need(num(fee.honorar))), 'inputmode="text"')}<button type="button" class="chipbtn ${isFree(d) ? 'on' : ''}" data-a="${D ? 'free' : 'free-form'}" aria-pressed="${isFree(d)}">Zdarma</button></span>`)}
-      ${cell('Cestovné', F.input('fee.cestovne', fee.cestovne, '0', 'text', 'num', 'inputmode="decimal"'))}
+      ${cell(`<span title="${d.travel?.km ? esc(travelFormula(d.travel)) : 'Spočítá se z adresy'}">Doprava (v ceně)</span>`, F.input('fee.cestovne', fee.cestovne, '0', 'text', 'num', 'inputmode="decimal"'))}
       ${cell('Záloha', F.select('fee.zalohaRequired', [['', 'zatím nevíme'], ['ano', 'ano, posílá se'], ['ne', 'neposílá se']], fee.zalohaRequired || '', 'Záloha'))}
       ${fee.zalohaRequired !== 'ne' ? cell('Výše zálohy', F.input('fee.zaloha', fee.zaloha, '0', 'text', 'num', 'inputmode="decimal"')) : ''}
       ${cell('Platba', F.select('fee.method', Object.entries(PAY), fee.method || 'faktura', 'Způsob platby'))}
@@ -823,23 +837,24 @@ function eventRows(d, mode) {
       ${ONSITE.includes(fee.method) ? `<label class="check"><input type="checkbox" data-c="eet" ${fee.eet ? 'checked' : ''}> Zaevidováno v EET</label>` : ''}
       ${fee.paidAt ? `<span class="tiny">Zaplaceno ${esc(fmtDate(fee.paidAt))}</span>` : ''}
       ${d.status !== 'zaplaceno' && !z && total(d) ? '<button class="btn btn-sm" data-a="paid">Označit jako zaplaceno</button>' : ''}</div>
-      ${d.travel?.km ? `<div class="tiny">🚗 Cestovné: ${esc(travelFormula(d.travel))} = ${money(travelCost(d.travel))}${d.travel.approx ? ' (orientačně podle obce)' : ''}</div>` : ''}` : ''}
-    <details class="costs" ${D ? '' : ''}><summary>Výdaje k akci${(d.costs || []).length ? ` · ${(d.costs || []).length} · −${money(costsSum(d))}${D ? ` · čistě zbude ${money(total(d) - costsSum(d))}` : ''}` : ''}</summary>
+` : ''}
+    <details class="costs" ${D ? '' : ''}><summary>Výdaje k akci${(d.costs || []).length ? ` · ${(d.costs || []).length} · −${money(costsSum(d))}${D ? ` · čistě zbude ${money(total(d) - num(fee.cestovne) - costsSum(d))}` : ''}` : ''}</summary>
       <div class="ilist" data-list="costs" id="rows-cost">${(d.costs || []).map(costEdit).join('')}</div>
       ${addBtn('costs', 'Přidat výdaj')}
     </details>
   </section>
 
-  <section class="card rowcard ${BS?.info ? 'hasbx' : ''}">${bxHtml(BS?.info)}
+  <section class="card rowcard ${stCls(BS?.info)}">
     <div class="rowhead"><h2>Co je potřeba vědět</h2></div>
-    <div class="infogrid rows">${infoFor(d).map(([k, l]) => cell(l, F.area('info.' + k, d.info?.[k], 'doplnit', k === 'repertoar' ? need(d.info?.repertoar) : ''), 'inline')).join('')}
+    <div class="infogrid rows"><div class="cell inline"><span class="cl">Obsazení</span><span class="chips">${instrChips(instrOf(d), D ? 'inst' : 'inst-f')}${D ? '' : `<input type="hidden" name="instruments" value="${esc(instrOf(d).join(','))}">`}</span></div>
+      ${infoFor(d).map(([k, l]) => cell(l, F.area('info.' + k, d.info?.[k], 'doplnit', k === 'repertoar' ? need(d.info?.repertoar) : ''), 'inline')).join('')}
       ${extraInfo.map(([k, l]) => cell(l, F.area(k, d[k], 'doplnit'), 'inline')).join('')}</div>
   </section>`;
 }
 
-// Cestovné = tam i zpět: km jedna cesta × 2 × sazba.
+// Doprava = tam i zpět: km jedna cesta × 2 × sazba (+ čas jízdy × hodinová sazba).
 const travelFormula = (t) => `tam i zpět ${t.km * 2} km × ${t.rate || 6} Kč${t.hr ? ` + ${fmtDur(t.min * 2)} jízdy × ${t.hr} Kč/h` : ''}`;
-const travelText = (t) => `${t.km} km jedna cesta (${esc(fmtDur(t.min))}) · ${travelFormula(t)} = <b>${money(travelCost(t))}</b>`;
+const travelText = (t) => `Doprava: <b>${money(travelCost(t))}</b> <span class="tiny">· ${t.km} km, ${esc(fmtDur(t.min))}</span>`;
 // Mapy.com (Seznam): česká místa, podniky i adresy. Bez klíče se použije OpenStreetMap (Photon).
 const MAPY = 'https://api.mapy.com/v1/';
 const mapyKey = () => (S.settings.mapyKey || '').trim();
@@ -1079,10 +1094,10 @@ function travelLine(e) {
   if (S.travelBusy === e.id) return '<span class="tiny">Počítám cestu…</span>';
   const t = e.travel;
   if (t?.km) {
-    return `<span class="travel">🚗 ${travelText(t)}${t.approx ? ' <span class="tiny">(orientačně podle obce)</span>' : ''}</span>`;
+    return `<span class="travel" title="${esc(travelFormula(t))}">Doprava: <b>${money(num(e.fee?.cestovne) || travelCost(t))}</b> <span class="tiny">· ${t.km} km, ${esc(fmtDur(t.min))}${t.approx ? ' · orientačně podle obce' : ''}</span></span>`;
   }
   if (!e.address && !e.place) return '';
-  if (!S.settings.homeLat) return '<a class="small" href="#/nastaveni">Vyplňte v Nastavení, odkud jezdíte, a cestovné se spočítá samo</a>';
+  if (!S.settings.homeLat) return '<a class="small" href="#/nastaveni">Vyplňte v Nastavení, odkud jezdíte, a doprava se spočítá sama</a>';
   if (S.travelErr[e.id]) return `<span class="tiny err">${esc(S.travelErr[e.id])}</span> <button class="btn btn-sm btn-ghost" data-a="travel">Zkusit znovu</button>`;
   return '';
 }
@@ -1106,13 +1121,17 @@ function heroSummary(e) {
   const ins = instrOf(e);
   const what = [esc(e.type || 'Jiné'), e.type === 'Svatba' && e.ceremony ? esc(CEREMONY[e.ceremony].toLowerCase()) : '', ins.length ? esc(instrText(ins).replace(/[🎻🎤🎸]/gu, '').trim()) : miss('obsazení ?')].filter(Boolean).join(' · ');
   const c = (e.contacts || []).find((x) => x.phone) || (e.contacts || [])[0];
-  const who = c ? [esc(c.name || ''), c.role ? esc(c.role) : '', c.phone ? `<a href="tel:${esc(c.phone.replace(/\s/g, ''))}">${esc(c.phone)}</a>` : miss('telefon ?')].filter(Boolean).join(' · ') : miss('kontakt ?');
+  const who = c ? [esc(c.name || ''), c.role ? esc(c.role) : '', c.phone ? `<a class="tel" href="tel:${esc(c.phone.replace(/\s/g, ''))}"><b>${esc(c.phone)}</b></a>` : miss('telefon ?')].filter(Boolean).join(' · ') : miss('kontakt ?');
+  const ces = num(e.fee?.cestovne);
+  const price = isFree(e) ? `<b>Zdarma</b>${ces ? ` · doprava ${money(ces)}` : ''}`
+    : num(e.fee?.honorar) ? `<b>${money(num(e.fee.honorar))}</b>${ces ? ` · z toho doprava ${money(ces)}` : ''}` : miss('cena ?');
   const row = (l, v) => `<div class="hrow"><span class="hl">${l}</span><span class="hv">${v}</span></div>`;
   return `<div class="hsum">
     ${row('Kdy', `${date}${isDate(e.date) || approxOf(e) ? ' · ' + times : ''}`)}
     ${!past && !z ? row('Odjezd', dep ? `<b>${esc(dep)}</b>${e.travel?.min ? ` · cesta ${esc(fmtDur(e.travel.min))}, ${e.travel.km} km` : ''}` : `${miss('?')} · ${depWhy}`) : ''}
     ${row('Kde', where)}
     ${row('Co', what)}
+    ${!z ? row('Cena', price) : ''}
     ${row('Kontakt', who)}
     ${e.waitingFor && !past && !z ? row('Čeká se', esc(e.waitingFor)) : ''}
   </div>`;
@@ -1127,22 +1146,14 @@ function boxStates(d) {
     kde: !d.address || !isPreciseAddr(d) || addrWarn(d) ? 'crit' : 'ok',
     kdy: kdyCrit ? 'crit' : !isDate(d.date) || !d.arrive || !d.start || !d.end ? 'soft' : 'ok',
     kontakt: (d.contacts || []).some((c) => c.phone) ? 'ok' : 'crit',
-    plan: d.schedule?.length || d.start || d.arrive ? 'ok' : 'soft',
     penize: (!num(d.fee?.honorar) && !isFree(d)) || (!isFree(d) && !d.fee?.zalohaRequired) ? 'soft' : 'ok',
-    info: d.info?.repertoar && d.info?.ozvuceni ? 'ok' : 'soft',
+    info: d.info?.repertoar && d.info?.ozvuceni && instrOf(d).length ? 'ok' : 'soft',
     // (počet hostů a jídlo se nehodnotí)
     vzit: !instrOf(d).length ? 'soft' : pk.every((x) => (d.packDone || []).includes(x)) ? 'ok' : 'soft',
   };
 }
-const BX = { ok: ['✓', 'Vše vyplněno'], soft: ['?', 'Něco chybí'], crit: ['!', 'Chybí důležitý údaj'] };
-const bxHtml = (st) => (st ? `<span class="bx bx-${st}" title="${BX[st][1]}" aria-label="${BX[st][1]}">${BX[st][0]}</span>` : '');
-function heroPrice(e) {
-  if (e.status === 'zruseno') return '';
-  const hon = num(e.fee?.honorar);
-  const ces = num(e.fee?.cestovne);
-  if (!hon && !isFree(e)) return '';
-  return `<div class="hprice"><b>${isFree(e) ? 'Zdarma' : money(hon)}</b>${ces ? `<span>${isFree(e) ? 'doprava' : 's dopravou'} ${money(isFree(e) ? ces : hon + ces)}</span>` : ''}</div>`;
-}
+// Stav boxu: barevný pruh vlevo (zelená v pořádku, oranžová něco chybí, červená chybí důležité).
+const stCls = (st) => (st ? 'st st-' + st : '');
 
 const googleUrl = (e) => 'https://www.google.com/search?q=' + encodeURIComponent([e.title, isDate(e.date) ? fmtDate(e.date) : approxText(approxOf(e)), e.place].filter(Boolean).join(' '));
 const instrChips = (sel, a) => Object.entries(INSTR).map(([k, v]) => `<button type="button" class="chiptog ${sel.includes(k) ? 'on' : ''}" data-a="${a}" data-v="${k}" aria-pressed="${sel.includes(k)}">${v.emo} ${v.label}</button>`).join('');
@@ -1152,7 +1163,7 @@ function packHtml(e) {
   const done = e.packDone || [];
   const n = items.filter((x) => done.includes(x)).length;
   const st = boxStates(e)?.vzit;
-  return `<section class="card rowcard ${st ? 'hasbx' : ''}">${bxHtml(st)}<div class="rowhead"><h2>Co vzít z domu</h2><span class="tiny">${n} z ${items.length}${n ? ` · <button class="linkbtn" data-a="pack-reset">odškrtat znovu</button>` : ''}</span></div>
+  return `<section class="card rowcard ${stCls(st)}"><div class="rowhead"><h2>Co vzít z domu</h2><span class="tiny">${n} z ${items.length}${n ? ` · <button class="linkbtn" data-a="pack-reset">odškrtat znovu</button>` : ''}</span></div>
     ${instrOf(e).length ? '' : '<p class="small t-yellow">Vyberte nahoře obsazení (housle / zpěv + kytara) a seznam se doplní.</p>'}
     <div class="tasks two">${items.map((x, i) => `<button class="task" data-a="pack" data-v="${i}" aria-pressed="${done.includes(x)}"><span class="box">${icon('check', 14)}</span><span>${esc(x)}</span></button>`).join('')}</div>
     <form class="addtask" id="pack-add"><label class="sr-only" for="new-pack">Další věc</label>
@@ -1253,7 +1264,7 @@ function autoStatusHtml() {
 function printHtml(e) {
   const row = (l, v) => (v ? `<tr><th>${l}</th><td>${v}</td></tr>` : '');
   const t = (v) => esc(v || '');
-  const sch = e.schedule?.length ? e.schedule : autoSchedule(e);
+  const sch = timelineItems(e);
   const ins = instrOf(e);
   const onsite = ONSITE.includes(e.fee?.method) && !isFree(e);
   const info = [...infoFor(e).map(([k, l]) => [l, e.info?.[k]]), ['Kde přesně hraje', e.spot], ['Parkování', e.parking], ['Plán B', e.planB]].filter(([, v]) => v);
@@ -1398,21 +1409,16 @@ function viewDetail(e) {
     <button class="btn btn-sm" data-a="print" title="Vytisknout souhrn akce na jednu A4 do auta">🖨 Tisk</button></div></div>
 
   <section class="card hero">
-    <div class="herotop">
-      <div class="herotx">
-        ${F.area('title', e.title, 'Název akce', 'h1' + (z ? ' strike' : ''))}
-        ${heroSummary(e)}
+    <div class="hero-head">
+      ${F.area('title', e.title, 'Název akce', 'h1' + (z ? ' strike' : ''))}
+      <div class="tags">
+        ${F.select('type', TYPES.map((t) => [t, typeMeta(t).emo + ' ' + t]), e.type || 'Jiné', 'Typ akce', 'chipsel')}
+        <select class="ix chipsel ${(STATUS[e.status] || STATUS.poptavka).cls}" data-c="status" aria-label="Stav">${Object.entries(STATUS).map(([k, s2]) => `<option value="${k}" ${k === e.status ? 'selected' : ''}>${s2.label}</option>`).join('')}</select>
+        ${e.type === 'Svatba' ? F.select('ceremony', [['', 'Obřad?'], ...Object.entries(CEREMONY)], e.ceremony || '', 'Obřad', 'chipsel') : ''}
+        ${e.fee?.zalohaPaid ? '<span class="badge s-zaplaceno">✓ Záloha</span>' : ''}
       </div>
-      ${heroPrice(e)}
     </div>
-    <div class="tags">
-      ${F.select('type', TYPES.map((t) => [t, typeMeta(t).emo + ' ' + t]), e.type || 'Jiné', 'Typ akce', 'chipsel')}
-      <select class="ix chipsel ${(STATUS[e.status] || STATUS.poptavka).cls}" data-c="status" aria-label="Stav">${Object.entries(STATUS).map(([k, s2]) => `<option value="${k}" ${k === e.status ? 'selected' : ''}>${s2.label}</option>`).join('')}</select>
-      ${F.select('source', [['', 'Odkud přišla?'], ...Object.entries(SOURCES)], e.source || '', 'Odkud přišla', 'chipsel')}
-      ${e.type === 'Svatba' ? F.select('ceremony', [['', 'Obřad?'], ...Object.entries(CEREMONY)], e.ceremony || '', 'Obřad', 'chipsel') : ''}
-      ${instrChips(instrOf(e), 'inst')}
-      ${e.fee?.zalohaPaid ? '<span class="badge s-zaplaceno">✓ Záloha</span>' : ''}
-    </div>
+    ${heroSummary(e)}
     ${lv === 'crit' && crit.length || soft.length ? `<div class="issues">
       ${lv === 'crit' && crit.length ? `<span class="t-red">${ICON_WARN} <b>Urgentně:</b> ${esc(crit.join(' · '))}</span>` : ''}
       ${soft.length ? `<span class="t-yellow">${ICON_ASK} <b>Doplnit:</b> ${esc(soft.join(' · '))}</span>` : ''}</div>` : ''}
@@ -1423,6 +1429,9 @@ function viewDetail(e) {
 
   ${eventRows(e, 'detail')}
 
+  <section class="card rowcard"><label class="rowhead" for="notes"><h2>Poznámky</h2></label>
+    <textarea id="notes" class="in" rows="3">${esc(e.notes)}</textarea></section>
+
   ${packHtml(e)}
 
   <section class="card rowcard"><div class="rowhead"><h2>Co je potřeba vyřídit</h2>${tasks.length ? `<span class="tiny">${tasksDone(e)} z ${tasks.length}</span>` : ''}</div>
@@ -1431,8 +1440,6 @@ function viewDetail(e) {
       <input class="in" id="new-task" placeholder="Přidat úkol…"><button class="btn btn-sm" type="submit">Přidat</button></form>
   </section>
 
-  <section class="card rowcard"><label class="rowhead" for="notes"><h2>Poznámky</h2></label>
-    <textarea id="notes" class="in" rows="3">${esc(e.notes)}</textarea></section>
 
   <details class="card fold"><summary><h2>Dokumenty</h2><span class="tiny">${(e.docs || []).length}</span></summary>
     ${(e.docs || []).map((d, i) => `<div class="row" style="flex-wrap:nowrap">
@@ -1543,9 +1550,17 @@ async function saveList(box) {
   await updateDoc(evRef(e.id), { [kind]: list, updatedAt: serverTimestamp(), history: arrayUnion(histEntry('ručně', [{ label, from: oldText || '—', to: text || '—' }])) });
 }
 
-// Cestovné se spočítá samo, jakmile je známá obec nebo adresa (stačí třeba „Zlín“).
+// Doprava se spočítá sama, jakmile je známá obec nebo adresa (stačí třeba „Zlín“).
 async function autoTravel(e, force = false) {
   if (!e || e.status === 'zruseno' || !S.settings.homeLat) return;
+  // Dříve spočítanou dopravu (na desetikoruny) zaokrouhlit nahoru na stovky – jen když ji nikdo nepřepsal ručně.
+  if (!force && e.travel?.km && e.travel.cost && e.travel.cost % 100 && num(e.fee?.cestovne) === e.travel.cost && !S.travelTried.has('r' + e.id)) {
+    S.travelTried.add('r' + e.id);
+    const c = Math.ceil(e.travel.cost / 100) * 100;
+    await updateDoc(evRef(e.id), { 'travel.cost': c, 'fee.cestovne': c, updatedAt: serverTimestamp(),
+      history: arrayUnion(histEntry('automaticky', [{ label: 'Doprava (zaokrouhleno na stovky)', from: money(e.travel.cost), to: money(c) }])) });
+    return;
+  }
   const q = e.geo ? `${e.geo.lat},${e.geo.lon}` : (e.address || e.place || '').trim();
   if (!q) return;
   const src = mapyKey() ? 'mapy' : 'osm';
@@ -1565,7 +1580,7 @@ async function autoTravel(e, force = false) {
     const changes = [];
     if (!cur || cur === prevAuto) {
       upd['fee.cestovne'] = t.cost;
-      if (cur !== t.cost) changes.push({ label: 'Cestovné (spočítáno)', from: disp('fee.cestovne', e.fee?.cestovne), to: `${money(t.cost)} (${t.km * 2} km × ${t.rate} Kč${approx ? ', orientačně' : ''})` });
+      if (cur !== t.cost) changes.push({ label: 'Doprava (spočítána)', from: disp('fee.cestovne', e.fee?.cestovne), to: `${money(t.cost)} (${t.km * 2} km × ${t.rate} Kč${approx ? ', orientačně' : ''})` });
     }
     const dep = (!e.departure || e.departureAuto) && suggestDeparture(e.arrive, e.start, t.min);
     if (dep && dep !== e.departure) { upd.departure = dep; upd.departureAuto = true; changes.push({ label: 'Odjezd (spočítán)', from: e.departure || '', to: dep }); }
@@ -1673,7 +1688,6 @@ function viewEdit(e, r) {
         ${F.select('status', Object.entries(STATUS).map(([k, s2]) => [k, s2.label]), d.status, 'Stav', 'chipsel')}
         ${F.select('source', [['', 'Odkud přišla?'], ...Object.entries(SOURCES)], d.source || '', 'Odkud přišla', 'chipsel')}
         ${F.select('ceremony', [['', 'Obřad (u svatby)?'], ...Object.entries(CEREMONY)], d.ceremony || '', 'Obřad', 'chipsel')}
-        <input type="hidden" name="instruments" value="${esc(instrOf(d).join(','))}">${instrChips(instrOf(d), 'inst-f')}
       </div>
       ${isNew ? '' : `<div class="reason" id="reason" hidden>
         <div class="field"><label class="lbl" for="f-reason">Proč se mění termín? (původní termín zůstane přeškrtnutý v historii)</label>
@@ -1800,7 +1814,7 @@ Odpověz POUZE platným JSON bez markdownu:
  "pole": { klíče jen pro údaje, které e-mail uvádí nebo mění (u nové akce "source": ${Object.keys(SOURCES).join('|')}, výchozí email):
    "title","type"(${TYPES.join('|')}),"status"(poptavka|potvrzeno|ceka|zaplaceno|bezodpovedi|zruseno),
    "date"(YYYY-MM-DD),"dateApprox"(jen když přesné datum není známé: rok "2027" nebo měsíc "2027-05"),"instruments"(pole: "housle" a/nebo "zpev" = zpěv s kytarou; jen když je z textu jasné, co se má hrát),"ceremony"(u svatby: civilni|cirkevni, když je jasné, jaký obřad),"arrive"(HH:MM, kdy má být hudebnice na místě),"start"(začátek hraní),"end","departure"(HH:MM),"place","address","spot","parking","planB",
-   "fee.honorar","fee.cestovne","fee.zaloha"(čísla v Kč),"fee.free"(true, když se hraje zdarma, pak "fee.honorar": 0),"fee.method"(faktura|prevod|hotove|qr),"fee.invoice","fee.zalohaRequired"(ano|ne: jen pokud e-mail říká, zda se platí záloha),
+   "fee.honorar"(celková cena pro klienta – doprava je v ní; když e-mail uvádí dopravu zvlášť navíc, sečti ji do honoráře),"fee.cestovne"(jen část ceny na dopravu, pokud je uvedena),"fee.zaloha"(čísla v Kč),"fee.free"(true, když se hraje zdarma, pak "fee.honorar": 0),"fee.method"(faktura|prevod|hotove|qr),"fee.invoice","fee.zalohaRequired"(ano|ne: jen pokud e-mail říká, zda se platí záloha),
    ${INFO.map(([k]) => `"info.${k}"`).join(',')} },
  "kontakty": [ { "name","role","phone","email" } ] jen nové nebo změněné osoby; telefon je nejdůležitější, hledej ho i v podpisu e-mailu,
  "harmonogram": [ { "time":"HH:MM","what","music" } ] celý aktuální harmonogram; sestav ho i z volně napsaných časů („obřad ve 14, hrát od půl druhé, pak raut“), jinak null,
@@ -2039,8 +2053,10 @@ async function quickFill(btn) {
         const box = document.getElementById('rows-plan');
         const userRows = [...box.querySelectorAll('.plan')].filter((b) => [...b.querySelectorAll('[data-k]')].some((x) => x.value && !x.dataset.ai));
         if (!userRows.length) {
-          box.innerHTML = r.value.map(planEdit).join('');
-          box.querySelectorAll('[data-k]').forEach((x) => { if (x.value) mark(x); });
+          // Hlavní časy (odjezd, příjezd, začátek, konec) v ose zůstávají, nahradí se jen body harmonogramu.
+          box.querySelectorAll('.irow.plan').forEach((x) => x.remove());
+          box.insertAdjacentHTML('beforeend', r.value.filter((x) => !AUTO_WHAT.has((x.what || '').trim())).map(planEdit).join(''));
+          box.querySelectorAll('.irow.plan [data-k]').forEach((x) => { if (x.value) mark(x); });
         }
       }
       if (r.kind === 'instr') {
@@ -2628,8 +2644,8 @@ async function computeTravel(address, place, geo) {
   const t = { km, min, rate: num(st.kmRate) || 6, hr: num(st.hourRate) || 0 };
   return { ...t, cost: travelCost(t) };
 }
-// Cestovné = tam i zpět: km × sazba za km + hodiny za volantem × sazba za hodinu, zaokrouhleno na desetikoruny.
-const travelCost = (t) => Math.round((t.km * 2 * (t.rate || 6) + ((t.min * 2) / 60) * (t.hr || 0)) / 10) * 10;
+// Doprava = tam i zpět: km × sazba za km + hodiny za volantem × sazba za hodinu, zaokrouhleno NAHORU na stovky.
+const travelCost = (t) => Math.ceil((t.km * 2 * (t.rate || 6) + ((t.min * 2) / 60) * (t.hr || 0)) / 100) * 100;
 
 // Odjezd = příjezd (nebo začátek) − čas jízdy − rezerva, zaokrouhleno dolů na 5 minut.
 const travelExample = (st) => {
@@ -2717,7 +2733,7 @@ function viewSettings() {
       <div class="grid2">${inp('kmRate', 'Za kilometr (Kč)', s.kmRate ?? 6, 'text', 'inputmode="decimal"')}${inp('hourRate', 'Za hodinu za volantem (Kč)', s.hourRate ?? 0, 'text', 'inputmode="decimal"')}
       ${inp('bufferMin', 'Rezerva na cestu (min)', s.bufferMin ?? 30, 'text', 'inputmode="numeric"')}${inp('prepMin', 'Příprava na místě, když chybí čas příjezdu (min)', s.prepMin ?? 30, 'text', 'inputmode="numeric"')}</div>
       <span class="tiny">Odjezd = čas „Na místě“ − cesta − rezerva, zaokrouhleno dolů na 5 min. Např. na místě v 18:00, cesta 2 h, rezerva 30 min → odjezd 15:30. Když čas příjezdu chybí, počítá se od začátku hraní minus příprava.</span>
-      <span class="tiny">Cestovné = tam i zpět: kilometry × sazba za km + čas jízdy × sazba za hodinu. Díky hodinové sazbě vyjde pomalá cesta do vesnice dráž než stejně dlouhá dálnice do Prahy. Na 0 se čas nepočítá.</span>
+      <span class="tiny">Doprava = tam i zpět: kilometry × sazba za km + čas jízdy × sazba za hodinu. Díky hodinové sazbě vyjde pomalá cesta do vesnice dráž než stejně dlouhá dálnice do Prahy. Na 0 se čas nepočítá.</span>
       <span class="tiny" id="rate-example">${travelExample(s)}</span>
       <button class="btn" type="submit">Uložit</button>
     </form></section>
@@ -2788,10 +2804,14 @@ document.addEventListener('click', async (ev) => {
       // Vždy nabídnout výběr účtu, aby se Google nepřihlásil automaticky špatným účtem.
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
+      S.loginMsg = '';
       try { await signInWithPopup(auth, provider); }
       catch (err) {
-        if (err.code === 'auth/popup-blocked') await signInWithRedirect(auth, provider);
-        else if (err.code !== 'auth/popup-closed-by-user' && err.code !== 'auth/cancelled-popup-request') throw err;
+        // Přihlášení přes přesměrování na iPhonu (Safari) nefunguje, proto jen srozumitelná rada.
+        if (err.code === 'auth/popup-blocked' || err.code === 'auth/operation-not-supported-in-this-environment' || err.code === 'auth/web-storage-unsupported') {
+          S.loginMsg = 'Prohlížeč zablokoval přihlašovací okno. Na iPhonu: Nastavení → Safari → vypněte „Blokovat vyskakovací okna“ a aplikaci otevřete přímo v Safari (ne z ikony na ploše). Pak klikněte znovu.';
+          render(true);
+        } else if (err.code !== 'auth/popup-closed-by-user' && err.code !== 'auth/cancelled-popup-request') throw err;
       }
     }
     if (a === 'logout') { await signOut(auth); location.hash = '#/prehled'; }
@@ -2894,8 +2914,8 @@ document.addEventListener('click', async (ev) => {
         f['fee.cestovne'].value = t.cost;
         const dep = suggestDeparture(f.arrive.value, f.start.value, t.min);
         if (dep && (!f.departure.value || f.departure.dataset.auto)) { f.departure.value = dep; f.departure.dataset.auto = '1'; }
-        document.getElementById('travel-out').innerHTML = `🚗 ${travelText(t)}${dep ? ` · odjezd ${dep}` : ''}`;
-      } finally { el.disabled = false; el.textContent = 'Přepočítat cestovné'; }
+        document.getElementById('travel-out').innerHTML = `${travelText(t)}${dep ? ` · odjezd ${dep}` : ''}`;
+      } finally { el.disabled = false; el.textContent = 'Přepočítat dopravu'; }
     }
     if (a === 'gcal' && e) updateDoc(evRef(e.id), { gcalAddedAt: new Date().toISOString() }).catch(() => {});
     if (a === 'doc-add' && e) {
@@ -3062,8 +3082,8 @@ document.addEventListener('focusout', async (ev) => {
   try {
     if (el.tagName === 'SELECT') return;
     const box = el.closest('[data-list]');
-    if (box) await saveList(box);
-    else if (el.dataset.f && el.value !== el.dataset.v) await saveField(el);
+    if (el.dataset.f && !el.closest('.irow')) { if (el.value !== el.dataset.v) await saveField(el); }
+    else if (box) await saveList(box);
   } catch (err) { toast('Uložení se nepovedlo: ' + err.message); }
 });
 // Box „Nejbližší akce“: klik kamkoli (kromě odkazů a tlačítek) otevře detail.
