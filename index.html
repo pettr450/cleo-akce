@@ -15,10 +15,39 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css">
+<script>
+// Vzhled: Podle zařízení / Světlý / Tmavý (Nastavení → Vzhled). Běží hned po načtení stylů, takže nic nebliká.
+window.cleoTheme = function (mode) {
+  try { if (mode) localStorage.setItem('cleo-theme', mode); else mode = localStorage.getItem('cleo-theme'); } catch (e) { /* soukromé okno */ }
+  mode = mode === 'light' || mode === 'dark' ? mode : 'auto';
+  var LQ = '(prefers-color-scheme: light)';
+  for (var i = 0; i < document.styleSheets.length; i++) {
+    var rules; try { rules = document.styleSheets[i].cssRules; } catch (e) { continue; }
+    for (var j = 0; j < rules.length; j++) {
+      var r = rules[j];
+      if (!r.media || r.type !== 4) continue;
+      var t = r.media.mediaText;
+      if (t.indexOf('prefers-color-scheme: light') < 0 && t !== 'all' && t !== '' && t !== 'not all') continue;
+      r.media.mediaText = mode === 'light' ? 'all' : mode === 'dark' ? 'not all' : LQ;
+    }
+  }
+  var light = mode === 'light' || (mode === 'auto' && window.matchMedia(LQ).matches);
+  document.documentElement.dataset.theme = mode;
+  document.documentElement.style.colorScheme = mode === 'auto' ? '' : mode;
+  var metas = document.querySelectorAll('meta[name=theme-color]');
+  for (var k = 0; k < metas.length; k++) {
+    var dflt = metas[k].getAttribute('data-c') || metas[k].content;
+    metas[k].setAttribute('data-c', dflt);
+    metas[k].content = mode === 'auto' ? dflt : light ? '#f8faff' : '#1b1d21';
+  }
+  return mode;
+};
+window.cleoTheme();
+</script>
 <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://firestore.googleapis.com">
-<link rel="preload" href="logo-l.svg" as="image" media="(prefers-color-scheme: dark)">
-<link rel="preload" href="logo-d.svg" as="image" media="(prefers-color-scheme: light)">
+<link rel="preload" href="logo-l.svg" as="image">
+<link rel="preload" href="logo-d.svg" as="image">
 <link rel="modulepreload" href="app.js">
 <link rel="modulepreload" href="config.js">
 <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js">
