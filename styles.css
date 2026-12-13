@@ -206,30 +206,30 @@ textarea.big { min-height: 260px; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend .dot { display: inline-block; }
-.weekdays, .month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
-.weekdays span { text-align: center; font-size: 12px; font-weight: 700; color: var(--muted); }
-.day { min-height: 48px; border-radius: 10px; border: 1.5px solid transparent; background: transparent; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 4px 2px; cursor: pointer; font-size: 15px; font-weight: 600; color: var(--ink); }
+.weekdays, .month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.weekdays span { text-align: center; font-size: 12px; font-weight: 700; color: var(--muted); padding: 2px 0; border-radius: 6px; }
+.weekdays .we { color: var(--ink-2); background: var(--we-bg); }
+/* Den: číslo a pod ním tečky akcí (barva podle stavu). Víkend jemně podbarvený. */
+.day { min-height: 50px; border-radius: 9px; border: none; background: transparent; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 4px; padding: 5px 2px; cursor: pointer; font-size: 13.5px; font-weight: 600; color: var(--ink); font-family: inherit; }
+.day.we { background: var(--we-bg); }
 .day:hover { background: var(--surface-2); }
-.day.blank { visibility: hidden; }
-.day.today { border-color: var(--accent); }
-.day.sel { background: var(--accent); color: var(--accent-ink); }
-.dots { display: flex; gap: 3px; height: 6px; }
-.dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-.day.sel .dot { background: var(--accent-ink); }
-.chips { display: none; }
-@media (min-width: 900px) {
-  .month { gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-  .day { min-height: 96px; border-radius: 0; border: none; background: var(--surface); align-items: stretch; justify-content: flex-start; padding: 6px; text-align: left; }
-  .day.blank { visibility: visible; background: var(--bg); cursor: default; }
-  .day .num { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 13.5px; }
-  .day.today .num { background: var(--accent); color: var(--accent-ink); }
-  .day.sel { background: var(--surface-2); color: var(--ink); box-shadow: inset 0 0 0 2px var(--accent); }
-  .dots { display: none; }
-  .chips { display: flex; flex-direction: column; gap: 3px; }
-  .chip { display: block; border-radius: 6px; padding: 2px 6px; font-size: 12px; font-weight: 700; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .month.compact .day { min-height: 70px; padding: 4px; }
-  .month.compact .chip { font-size: 12px; padding: 1px 5px; }
-}
+.day.blank { cursor: default; background: transparent; }
+.day.blank.we { background: var(--we-bg); opacity: .5; }
+.day .num { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; line-height: 1; }
+.day.has .num { font-weight: 800; }
+.day.today .num { background: var(--accent); color: var(--accent-ink); }
+.day.sel { box-shadow: inset 0 0 0 2px var(--accent); background: var(--surface-2); }
+.dots { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 3px; min-height: 7px; max-width: 100%; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+.dots .more { font-size: 10px; font-weight: 800; color: var(--muted); line-height: 7px; }
+.daylist { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 2px; }
+.daylist-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+.dl-it { display: grid; grid-template-columns: 10px 44px minmax(0, 1fr); align-items: baseline; gap: 8px; padding: 6px 6px; border-radius: 8px; color: var(--ink); text-decoration: none; font-size: 13.5px; }
+.dl-it:hover { background: var(--surface-2); color: var(--ink); }
+.dl-it .dot { align-self: center; }
+.dl-t { font-weight: 700; font-variant-numeric: tabular-nums; }
+.dl-n { font-weight: 600; min-width: 0; }
+.dl-p { font-weight: 400; color: var(--muted); }
 
 /* ---------- Detail se seznamem vpravo ---------- */
 .split { display: block; }
@@ -833,4 +833,84 @@ h1 { text-transform: uppercase; letter-spacing: .12em; font-weight: 600; }
   .dhead .ev-h1 { font-size: 18px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .dhead .tags { flex-wrap: nowrap; width: 100%; }
   .dhead .tags .chipsel { flex: 1 1 0; min-width: 0; }
+}
+
+/* ================= v0.16 ================= */
+:root { --we-bg: rgba(210, 9, 68, .07); }
+@media (prefers-color-scheme: light) { :root { --we-bg: rgba(210, 9, 68, .055); } }
+
+/* Logo podle vzhledu (bez <picture>, aby šel vzhled přepnout ručně) */
+.logo-box .logo-d { display: none; }
+@media (prefers-color-scheme: light) { .logo-box .logo-l { display: none; } .logo-box .logo-d { display: block; } }
+
+/* Obsazení a obřad: vlevo vedle sebe */
+.ichips { display: flex; flex-direction: row; flex-wrap: wrap; justify-content: flex-start; align-items: center; gap: 8px; min-height: 36px; }
+
+/* Kde: Místo a Adresa pod sebou s nápovědou, mapa hned vedle */
+.kde-cells { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.fhint { display: block; font-size: 12px; color: var(--muted); margin-top: 3px; font-weight: 400; }
+.kde.withmap { grid-template-columns: minmax(0, 560px) minmax(200px, 340px); gap: 16px; justify-content: start; }
+.kde.withmap .mapthumb { height: 168px; }
+@media (max-width: 760px) { .kde.withmap { grid-template-columns: minmax(0, 1fr); } .kde.withmap .mapthumb { height: 130px; } }
+
+/* Připravit e-mail: průběh a chyba */
+#draft { scroll-margin-top: calc(var(--toph) + 150px); }
+.busy-line { display: flex; align-items: center; gap: 10px; margin: 4px 0; color: var(--ink-2); }
+.spin { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid var(--line); border-top-color: var(--accent); animation: spin 0.9s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
+
+/* Zastaralá věta v poznámce */
+.stale-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); }
+.stale-note .small { display: inline-flex; gap: 6px; align-items: flex-start; }
+.stale-note svg { flex: none; width: 16px; height: 16px; margin-top: 1px; }
+
+/* Přepínač vzhledu */
+.seg { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px; }
+.seg .btn.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+
+/* Pravý panel v detailu: širší, název přes celou šířku, cena malá dole */
+@media (min-width: 1000px) {
+  .split { grid-template-columns: minmax(0, 1fr) 360px; }
+  .side .ev { position: relative; align-items: flex-start; }
+  .side .ev-title { align-items: flex-start; }
+  .side .ev-title > span:last-child { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .side .ev-line { padding-right: 76px; }
+  .side .price { position: absolute; right: 10px; bottom: 8px; text-align: right; }
+  .side .price .pr-main, .side .price .pr-free, .side .price .pr-none { font-size: 13px; }
+  .side .price .pr-sub { display: none; }
+  .side .datebox { width: 48px; }
+  .side .datebox .d { font-size: 15.5px; }
+}
+@media (min-width: 1400px) { .split { grid-template-columns: minmax(0, 1fr) 420px; } }
+@media (min-width: 1750px) { .split { grid-template-columns: minmax(0, 1fr) 460px; } }
+
+/* Nové barvy stavů: čeká na peníze = fialová, hotovo = tmavě zelená, zrušeno = černá */
+.t-purple { color: #c9a8ff; }
+.light.purple .lamp { background: #b48cff; box-shadow: 0 0 10px #b48cff66; }
+.light.dkgreen .lamp { background: #2f8a50; }
+.light.black .lamp { background: #050506; box-shadow: 0 0 0 1.5px #7a7a80; }
+.db-purple { background: #34264f; } .db-purple .d, .db-purple .wd, .db-purple .m { color: #dcc9ff; }
+.db-dkgreen { background: #15301f; } .db-dkgreen .d, .db-dkgreen .wd, .db-dkgreen .m { color: #7fbf95; }
+.db-black { background: #08080a; box-shadow: inset 0 0 0 1px #3d3d44; } .db-black .d, .db-black .wd, .db-black .m { color: #8d8d94; }
+.dot-purple { background: #b48cff !important; }
+.dot-dkgreen { background: #2f8a50 !important; }
+.dot-black { background: #050506 !important; box-shadow: 0 0 0 1px #8a8a90; }
+.ev.c-purple { --st: #a67cf2; }
+.ev.c-dkgreen { --st: #2c7a48; }
+.ev.c-black { --st: #000000; }
+@media (prefers-color-scheme: light) {
+  .t-purple { color: #5b2fb0; }
+  .light.purple .lamp { background: #6b3fc4; box-shadow: 0 0 10px #6b3fc455; }
+  .light.dkgreen .lamp { background: #155e33; }
+  .light.black .lamp { background: #111113; box-shadow: none; }
+  .db-purple { background: #e8defa; } .db-purple .d, .db-purple .wd, .db-purple .m { color: #3f1f86; }
+  .db-dkgreen { background: #cfe3d6; } .db-dkgreen .d, .db-dkgreen .wd, .db-dkgreen .m { color: #0d4424; }
+  .db-black { background: #1d1d20; box-shadow: none; } .db-black .d, .db-black .wd, .db-black .m { color: #e8e8ea; }
+  .dot-purple { background: #6b3fc4 !important; }
+  .dot-dkgreen { background: #155e33 !important; }
+  .dot-black { background: #111113 !important; box-shadow: none; }
+  .ev.c-purple { --st: #7a4fd6; }
+  .ev.c-dkgreen { --st: #155e33; }
+  .ev.c-black { --st: #111113; }
 }
