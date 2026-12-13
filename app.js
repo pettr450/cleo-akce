@@ -52,7 +52,7 @@ const MODELS = [
   ['claude-haiku-5-5', 'Haiku 5.5 – nejlevnější'],
   ['claude-opus-5-5', 'Opus 5.5 – nejpřesnější'],
 ];
-const APP_VERSION = '0.16.1 alfa';
+const APP_VERSION = '0.16.2 alfa';
 // Ceny Claude API v USD za milion tokenů [vstup, výstup].
 const PRICES = { 'claude-sonnet-5-5': [2, 10], 'claude-haiku-5-5': [0.1, 0.5], 'claude-opus-5-5': [4, 20] };
 const MONTHS = ['leden', 'únor', 'březen', 'duben', 'květen', 'červen', 'červenec', 'srpen', 'září', 'říjen', 'listopad', 'prosinec'];
@@ -170,15 +170,23 @@ function gcalLink(e) {
 // Podklad pro skript: u každé akce se uloží „gcalSpec“ (jen když se změní, bez updatedAt – nemění to poslední aktivitu).
 const gcalSaving = new Set();
 let gcalTimer = 0;
-function syncGcalSpecs() {
-  if (S.settings.gcalOff || !S.loaded) return;
+// Spouští se nejpozději 2,5 s po každé změně dat (i když změny chodí rychle za sebou – dřív se to mohlo odkládat donekonečna).
+function gcalSoon() { if (!gcalTimer) gcalTimer = setTimeout(() => { gcalTimer = 0; syncGcalSpecs(); }, 2500); }
+function syncGcalSpecs(force = false) {
+  if ((S.settings.gcalOff && !force) || !S.loaded) return 0;
+  let n = 0;
   S.events.forEach((e) => {
-    const g = gcalSpec(e);
-    const cur = e.gcalSpec || null;
-    if ((g?.hash || '') === (cur?.hash || '') || gcalSaving.has(e.id + (g?.hash || ''))) return;
-    gcalSaving.add(e.id + (g?.hash || ''));
-    updateDoc(evRef(e.id), { gcalSpec: g }).catch(() => {});
+    try {
+      const g = gcalSpec(e);
+      const cur = e.gcalSpec || null;
+      const key = e.id + (g?.hash || '');
+      if ((g?.hash || '') === (cur?.hash || '') || (gcalSaving.has(key) && !force)) return;
+      gcalSaving.add(key);
+      n++;
+      updateDoc(evRef(e.id), { gcalSpec: g ? JSON.parse(JSON.stringify(g)) : null }).catch((err) => { S.gcalErr = err.message || String(err); gcalSaving.delete(key); });
+    } catch (err) { S.gcalErr = (e.title || e.id) + ': ' + (err.message || err); }
   });
+  return n;
 }
 const mapsEmbed = (q) => 'https://maps.google.com/maps?q=' + encodeURIComponent(q) + '&output=embed';
 const getPath = (o, p) => p.split('.').reduce((a, k) => (a == null ? undefined : a[k]), o);
@@ -409,7 +417,7 @@ onAuthStateChanged(auth, async (u) => {
       S.events = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort(byDate);
       S.loaded = true;
       autoInbox();
-      clearTimeout(gcalTimer); gcalTimer = setTimeout(syncGcalSpecs, 2500);
+      gcalSoon();
       render();
     }, (err) => toast('Data se nepodařilo načíst: ' + err.message)));
     // „Nové z pošty“: návrhy, které připravil skript v Gmailu.
@@ -2916,6 +2924,9 @@ function viewSettings() {
     </form></section>
   <section class="card"><h2>Automatické čtení pošty (Gmail)</h2>
     ${autoStatusHtml()}
+    ${S.gcalErr ? `<p class="notebox small">Podklady pro kalendář se nepovedlo uložit: ${esc(S.gcalErr)}</p>` : ''}
+    <div><button class="btn btn-sm" data-a="gcal-sync">Připravit kalendář teď</button>
+    <span class="tiny">Přepočítá podklady pro Google Kalendář u všech akcí. Skript je do kalendáře přepíše při příštím běhu (nebo hned funkcí vyzkousetKalendar).</span></div>
     ${S.inboxErr ? '<p class="notebox">Aplikace nemá přístup k „Nové z pošty“. Doplňte pravidla databáze podle návodu (krok 6).</p>' : ''}
     <form id="auto-set" class="stack">
       <label class="chk"><input type="checkbox" name="autoCreate" ${S.settings.autoCreate === false ? '' : 'checked'}> Nové poptávky z e-mailů zakládat rovnou (jinak čekají na potvrzení)</label>
@@ -3029,6 +3040,7 @@ document.addEventListener('click', async (ev) => {
     }
     if (a === 'logout') { await signOut(auth); location.hash = '#/prehled'; }
     if (a === 'ov') { S.ov = S.ov === el.dataset.v ? '' : el.dataset.v; S.ovDay = ''; render(true); }
+    if (a === 'gcal-sync') { S.gcalErr = ''; const n = syncGcalSpecs(true); toast(n ? `Připraveno ${n} změn pro kalendář. Skript je zapíše do 15 minut.` : 'Podklady pro kalendář jsou aktuální – není co měnit.'); setTimeout(() => render(true), 1500); }
     if (a === 'theme') { if (window.cleoTheme) window.cleoTheme(el.dataset.v); render(true); }
     if (a === 'ovday') { S.calDay = S.calDay === el.dataset.v ? '' : el.dataset.v; render(true); }
     if (a === 'ov-clear') { S.ov = ''; S.ovDay = ''; S.search = ''; render(true); }
