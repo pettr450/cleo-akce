@@ -52,7 +52,7 @@ const MODELS = [
   ['claude-haiku-5-5', 'Haiku 5.5 – nejlevnější'],
   ['claude-opus-5-5', 'Opus 5.5 – nejpřesnější'],
 ];
-const APP_VERSION = '0.16 alfa';
+const APP_VERSION = '0.16.1 alfa';
 // Ceny Claude API v USD za milion tokenů [vstup, výstup].
 const PRICES = { 'claude-sonnet-5-5': [2, 10], 'claude-haiku-5-5': [0.1, 0.5], 'claude-opus-5-5': [4, 20] };
 const MONTHS = ['leden', 'únor', 'březen', 'duben', 'květen', 'červen', 'červenec', 'srpen', 'září', 'říjen', 'listopad', 'prosinec'];
@@ -124,12 +124,13 @@ function gcalSpec(e) {
   const base = (e.title || 'Akce') + (town && !norm(e.title || '').includes(norm(town)) ? ', ' + town : '');
   const z = e.status === 'zruseno';
   const title = z ? 'ZRUŠENO – ' + base : e.status === 'poptavka' ? 'POUZE POPTÁVKA – ' + base : base;
-  // Od odjezdu do konce hraní (bez odjezdu od příjezdu, jinak od začátku hraní); bez časů celý den.
-  const from = [e.departure, e.arrive, e.start].find(isTime) || '';
-  let to = isTime(e.end) ? e.end : isTime(e.start) ? addMin(e.start, 120) : from ? addMin(from, 180) : '';
+  // Od odjezdu do konce hraní (bez odjezdu od příjezdu, jinak od začátku hraní).
+  // Bez časů orientačně 12:00–20:00 – celodenní událost se v Google Kalendáři snadno přehlédne. Po upřesnění se přepíše.
+  const noTime = ![e.departure, e.arrive, e.start].some(isTime);
+  const from = noTime ? '12:00' : [e.departure, e.arrive, e.start].find(isTime);
+  let to = noTime ? '20:00' : isTime(e.end) ? e.end : isTime(e.start) ? addMin(e.start, 120) : addMin(from, 180);
   let endDate = e.date;
-  if (from && to <= from) { const n = toDate(e.date); n.setDate(n.getDate() + 1); endDate = ymd(n); }
-  if (!from) to = '';
+  if (to <= from) { const n = toDate(e.date); n.setDate(n.getDate() + 1); endDate = ymd(n); }
   const fee = e.fee || {};
   const price = isFree(e) ? 'zdarma' + (num(fee.cestovne) ? ` (doprava ${money(fee.cestovne)})` : '')
     : num(fee.honorar) ? money(fee.honorar) + (num(fee.cestovne) ? ` (z toho doprava ${money(fee.cestovne)})` : '') : '';
@@ -138,7 +139,7 @@ function gcalSpec(e) {
   const plan = timelineItems(e).filter((x) => !x.main).map((x) => [x.time, x.what, x.music].filter(Boolean).join(' '));
   const desc = [
     z ? 'AKCE JE ZRUŠENÁ.' : e.status === 'poptavka' ? 'Zatím jen poptávka – termín není potvrzený.' : '',
-    times,
+    noTime ? 'Čas zatím není známý – v kalendáři je orientačně 12:00–20:00. Po doplnění času v aplikaci se událost upraví.' : times,
     e.place && e.address ? 'Místo: ' + e.place : '',
     instrOf(e).length ? 'Obsazení: ' + instrOf(e).map((k) => INSTR[k].label).join(', ') : '',
     price ? 'Cena: ' + price : '',
