@@ -9,7 +9,7 @@ export const firebaseConfig = {
 // 2) Kdo smí do aplikace (Google účty, malými písmeny). Stejný seznam musí být ve firestore.rules.
 export const ALLOWED_EMAILS = [
   'pettr450@gmail.com',
-  'cleomusic@gmail.com',
+  'cleohouslistka@gmail.com',
 ];
 
 // 3) Název v záhlaví
