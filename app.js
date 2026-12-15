@@ -52,7 +52,7 @@ const MODELS = [
   ['claude-haiku-5-5', 'Haiku 5.5 – nejlevnější'],
   ['claude-opus-5-5', 'Opus 5.5 – nejpřesnější'],
 ];
-const APP_VERSION = '0.16.2 alfa';
+const APP_VERSION = '0.17 alfa';
 // Ceny Claude API v USD za milion tokenů [vstup, výstup].
 const PRICES = { 'claude-sonnet-5-5': [2, 10], 'claude-haiku-5-5': [0.1, 0.5], 'claude-opus-5-5': [4, 20] };
 const MONTHS = ['leden', 'únor', 'březen', 'duben', 'květen', 'červen', 'červenec', 'srpen', 'září', 'říjen', 'listopad', 'prosinec'];
@@ -327,6 +327,8 @@ function catCalc(e) {
   if (e.status === 'zruseno') return 'cancel';
   // Bez odpovědi: eviduje se, ale nesvítí červeně. Když termín proběhl, patří mezi zrušené.
   if (e.status === 'bezodpovedi') return isPast(e) || staleGhost(e) ? 'cancel' : 'ghost';
+  // Ručně zvolené „Čeká na platbu“ má přednost – fialová i v den akce nebo předem.
+  if (e.status === 'ceka') return 'money';
   // Zaplaceno a den akce už nastal: hotovo. (Zaplaceno předem zůstává v plánu, dokud se neodehraje.)
   if (e.status === 'zaplaceno' && isDate(e.date) && e.date <= today()) return 'done';
   // Zaplaceno bez data (a bez přibližného termínu v budoucnu): hotovo.
@@ -547,6 +549,14 @@ const MON3 = ['led', 'úno', 'bře', 'dub', 'kvě', 'čvn', 'čvc', 'srp', 'zá�
 const ICON_WARN = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 2.5 1.8 20.5h20.4z" fill="#ff6b5e"/><path d="M12 9v5.5" stroke="#2a1214" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="17.4" r="1.4" fill="#2a1214"/></svg>';
 const ICON_ASK = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#f0c96a"/><path d="M9.3 9.4a2.8 2.8 0 1 1 3.9 2.6c-.8.4-1.2.9-1.2 1.8v.4" stroke="#2b2316" stroke-width="2.2" fill="none" stroke-linecap="round"/><circle cx="12" cy="17.4" r="1.3" fill="#2b2316"/></svg>';
 
+// Řádek pod názvem karty: vždy začátek hraní (tučně) · skutečná adresa zkráceně (bez adresy místo).
+const shortAddr = (a) => String(a || '').replace(/\b\d{3}\s?\d{2}\b/g, '').replace(/,\s*(Česko|Česká republika|Czechia)\s*$/i, '')
+  .replace(/([\p{L}]+)-město\b/gu, '$1').replace(/\s+,/g, ',').replace(/\s{2,}/g, ' ').replace(/,\s*$/, '').trim();
+function cardMeta(e, quiet) {
+  const t = isTime(e.start) ? `<b class="ev-time">${esc(e.start)}</b>` : quiet ? '' : '<span class="t-yellow">čas ?</span>';
+  const where = e.address ? shortAddr(e.address) : e.place || '';
+  return [t, where ? esc(where) : quiet ? '' : '<span class="t-yellow">adresa ?</span>'].filter(Boolean).join('<span class="sep">·</span>') || '';
+}
 function evCard(e, active = false) {
   const z = e.status === 'zruseno';
   const c = cat(e);
@@ -558,7 +568,7 @@ function evCard(e, active = false) {
     miss.length ? `<span class="t-${lv === 'crit' ? 'red' : 'yellow'}">chybí ${esc(miss.join(', '))}</span>` : '',
     g.crit.includes('nesedí časy') ? '<span class="t-red">nesedí časy</span>' : '',
     g.crit.includes('kolize termínu') ? '<span class="t-red">kolize termínu</span>' : '',
-    c === 'money' ? `<span class="t-purple">odehráno, čeká se na ${money(total(e) - paid(e))}</span>` : `<span class="t-plain">${shortState(e)}</span>`,
+    c === 'money' ? `<span class="t-purple">${isPast(e) ? 'odehráno, ' : ''}${total(e) - paid(e) > 0 ? 'čeká se na ' + money(total(e) - paid(e)) : 'čeká na platbu'}</span>` : `<span class="t-plain">${shortState(e)}</span>`,
     needsEet(e) ? '<span class="t-yellow">EET!</span>' : '',
   ].filter(Boolean).join(sep);
   const hon = num(e.fee?.honorar);
@@ -567,12 +577,12 @@ function evCard(e, active = false) {
     : isFree(e) ? `<span class="pr-main pr-free">Zdarma</span>${ces ? `<span class="pr-sub">doprava ${money(ces)}</span>` : ''}`
     : hon ? `<span class="pr-main">${money(hon)}</span>${ces ? `<span class="pr-sub">z toho doprava ${money(ces)}</span>` : ''}`
     : `<span class="pr-none">cena ?</span>${ces ? `<span class="pr-sub">doprava ${money(ces)}</span>` : ''}`;
-  const flag = c === 'red' ? `<span class="flag" title="Urgentně doplnit">${ICON_WARN}</span>` : c === 'yellow' ? `<span class="flag" title="Doplnit údaje">${ICON_ASK}</span>` : '<span class="flag"></span>';
+  const flag = c === 'red' ? `<span class="flag" title="Urgentně doplnit">${ICON_WARN}</span>` : '<span class="flag"></span>';
   return `<div class="evrow">${flag}<a class="ev c-${tone(e)} ${active ? 'active' : ''}" href="#/akce/${e.id}" ${active ? 'aria-current="true"' : ''}>
     <div class="datebox db-${tone(e)} ${isDate(e.date) ? '' : approxOf(e) ? 'approx' : 'nodate'}">${dateBox(e)}</div>
     <div class="ev-body">
       <span class="ev-title"><span class="${z ? 'strike' : ''}">${typeMeta(e.type).emo} ${esc(e.title || 'Bez názvu')}</span></span>
-      <span class="ev-meta">${esc([e.arrive ? 'na místě ' + e.arrive : e.start, e.place || e.address].filter(Boolean).join(' · ') || 'čas a místo chybí')}</span>
+      <span class="ev-meta">${cardMeta(e, z || c === 'cancel' || c === 'done')}</span>
       <span class="ev-line">${parts}</span>
     </div>
     <span class="price">${price}</span>
@@ -605,7 +615,7 @@ const OV = [
   ['doplnit', 'yellow', 'Doplnit údaje'],
   ['poptavky', 'blue', 'Poptávky k potvrzení'],
   ['ok', 'green', 'Potvrzeno, vše v pořádku'],
-  ['penize', 'purple', 'Odehráno, čeká na peníze'],
+  ['penize', 'purple', 'Čeká na peníze'],
   ['ghost', 'orange', 'Bez reakce'],
   ['hotovo', 'dkgreen', 'Hotovo'],
   ['zruseno', 'black', 'Zrušeno'],
@@ -885,7 +895,7 @@ function FB(mode) {
     D,
     input: (n, v, ph = '', type = 'text', cls = '', extra = '') => `<input class="ix ${cls}" ${attr(n, v)} type="${type}" value="${esc(v ?? '')}" placeholder="${esc(ph)}" aria-label="${esc(LABELS[n] || ph)}" ${extra}>`,
     area: (n, v, ph = '', cls = '') => `<textarea class="ix auto ${cls}" ${attr(n, v)} rows="1" placeholder="${esc(ph)}" aria-label="${esc(LABELS[n] || ph)}">${esc(v ?? '')}</textarea>`,
-    select: (n, opts, v, label, cls = '') => `<select class="ix ${cls}" ${D ? `data-f="${n}"` : `name="${n}" id="f-${n}"`} aria-label="${esc(label)}">${opts.map(([k, l]) => `<option value="${esc(k)}" ${k === (v ?? '') ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`,
+    select: (n, opts, v, label, cls = '') => `<select class="ix ${cls} ${n === 'status' ? (STATUS[v] || STATUS.poptavka).cls : ''}" ${D ? `data-f="${n}"` : `name="${n}" id="f-${n}"`} aria-label="${esc(label)}">${opts.map(([k, l]) => `<option ${n === 'status' && STATUS[k] ? `class="${STATUS[k].cls}"` : ''} value="${esc(k)}" ${k === (v ?? '') ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`,
   };
 }
 const cell = (label, html, cls = '') => `<label class="cell ${cls}"><span class="cl">${label}</span>${html}</label>`;
@@ -1421,6 +1431,7 @@ function autoStatusHtml() {
   const stale = mins > 60;
   return `<p class="small">Naposledy: <b>${d.getDate()}. ${d.getMonth() + 1}. ${pad(d.getHours())}:${pad(d.getMinutes())}</b> (před ${mins < 60 ? mins + ' min' : Math.round(mins / 60) + ' h'}) · nových e-mailů ${a.zprav || 0} · akcí ${a.akci || 0} · $${num(a.usd).toFixed(3)}</p>
     ${a.chyba ? `<p class="notebox">${esc(a.chyba)}</p>` : ''}${a.pozn ? `<p class="tiny muted">${esc(a.pozn)}</p>` : ''}
+    ${(a.detail || []).length ? `<details class="small"><summary>Co skript naposledy zpracoval (${a.detail.length})</summary><ul class="tiny">${a.detail.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}
     ${a.kal ? `<p class="small">Google Kalendář: ${a.kal.chyba ? `<span class="t-red">${esc(a.kal.chyba)}</span>` : `v pořádku${a.kal.zmen ? ` · naposledy změněno ${a.kal.zmen} událostí` : ''}`}</p>` : ''}
     ${stale && !S.settings.autoOff ? '<p class="small t-yellow">Skript víc než hodinu neběžel. Zkontrolujte ho na script.google.com (účet cleohouslistka).</p>' : ''}`;
 }
@@ -1602,7 +1613,7 @@ function viewDetail(e) {
       <div class="tags">
         ${e.fee?.zalohaPaid ? '<span class="badge s-zaplaceno">✓ Záloha</span>' : ''}
         ${F.select('type', TYPES.map((t) => [t, typeMeta(t).emo + ' ' + t]), e.type || 'Jiné', 'Typ akce', 'chipsel')}
-        <select class="ix chipsel ${(STATUS[e.status] || STATUS.poptavka).cls}" data-c="status" aria-label="Stav">${Object.entries(STATUS).map(([k, s2]) => `<option value="${k}" ${k === e.status ? 'selected' : ''}>${s2.label}</option>`).join('')}</select>
+        <select class="ix chipsel ${(STATUS[e.status] || STATUS.poptavka).cls}" data-c="status" aria-label="Stav">${Object.entries(STATUS).map(([k, s2]) => `<option class="${s2.cls}" value="${k}" ${k === e.status ? 'selected' : ''}>${s2.label}</option>`).join('')}</select>
       </div>
     </div>
   </div>
@@ -2000,6 +2011,7 @@ Rozhodni:
 - "nova": e-mail je poptávka nebo domluva akce, která v seznamu není,
 - "uprava": e-mail se týká existující akce (shoda klienta, data, místa nebo pokračování konverzace),
 - "neni_akce": nesouvisí s hraním.
+Formulář z webu (odesílatel web@…, noreply…, wordpress@…): odesílatel NENÍ klient – klient je jméno, e-mail a telefon uvedené v textu formuláře; adresu formuláře nikdy nedávej do kontaktů. Každý formulář je samostatná poptávka; "uprava" jen když se shoduje klient (jméno, e-mail nebo telefon) a zároveň datum.
 Odpověz POUZE platným JSON bez markdownu:
 {
  "rozhodnuti": "nova" | "uprava" | "neni_akce",

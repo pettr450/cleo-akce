@@ -914,3 +914,27 @@ h1 { text-transform: uppercase; letter-spacing: .12em; font-weight: 600; }
   .ev.c-dkgreen { --st: #155e33; }
   .ev.c-black { --st: #111113; }
 }
+
+/* ================= v0.17 ================= */
+/* Karta: začátek hraní tučně · adresa */
+.ev-meta .ev-time { color: var(--ink); font-weight: 700; }
+.ev-meta .sep { margin: 0 5px; }
+
+/* Stavy v barvě stavu – štítek i jednotlivé možnosti výběru */
+.s-poptavka, .ix.chipsel.s-poptavka, option.s-poptavka { background-color: #1c3555; color: #9cc6ff; }
+.s-potvrzeno, .ix.chipsel.s-potvrzeno, option.s-potvrzeno { background-color: #1d4229; color: #8fe0a8; }
+.s-ceka, .ix.chipsel.s-ceka, option.s-ceka { background-color: #34264f; color: #dcc9ff; }
+.s-zaplaceno, .ix.chipsel.s-zaplaceno, option.s-zaplaceno { background-color: #15301f; color: #7fbf95; }
+.s-bezodpovedi, .ix.chipsel.s-bezodpovedi, option.s-bezodpovedi { background-color: #3f2a17; color: #ffc89a; }
+.s-zruseno, .ix.chipsel.s-zruseno, option.s-zruseno { background-color: #08080a; color: #a6a6ac; }
+.ix.chipsel.s-zruseno { box-shadow: inset 0 0 0 1px #3d3d44; }
+option.s-zruseno { text-decoration: none; }
+@media (prefers-color-scheme: light) {
+  .s-poptavka, .ix.chipsel.s-poptavka, option.s-poptavka { background-color: #d1dff1; color: #002e6d; }
+  .s-potvrzeno, .ix.chipsel.s-potvrzeno, option.s-potvrzeno { background-color: #d9efe0; color: #1f7a3b; }
+  .s-ceka, .ix.chipsel.s-ceka, option.s-ceka { background-color: #e8defa; color: #3f1f86; }
+  .s-zaplaceno, .ix.chipsel.s-zaplaceno, option.s-zaplaceno { background-color: #cfe3d6; color: #0d4424; }
+  .s-bezodpovedi, .ix.chipsel.s-bezodpovedi, option.s-bezodpovedi { background-color: #fbe6d4; color: #8a4300; }
+  .s-zruseno, .ix.chipsel.s-zruseno, option.s-zruseno { background-color: #1d1d20; color: #e8e8ea; }
+  .ix.chipsel.s-zruseno { box-shadow: none; }
+}
