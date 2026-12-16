@@ -496,7 +496,7 @@ const autosize = (t) => {
 };
 
 function layout(r) {
-  return `<header class="top"><span class="ver">v${APP_VERSION}</span><div class="top-in">
+  return `<header class="top"><div class="top-in">
     <a class="brand" href="#/prehled" aria-label="Cleo – přehled"><span class="logo-box"><img class="logo-l" src="logo-l.svg" alt="" width="34" height="37"><img class="logo-d" src="logo-d.svg" alt="" width="34" height="37"></span><span class="brand-tx">akce</span></a>
     <div class="top-act">
       <a class="btn btn-primary add" href="#/nova">${icon('plus')}<span>Nová<span class="long"> akce</span></span></a>
@@ -657,8 +657,7 @@ function listBody(activeId) {
 function overviewList() {
   const { l, title } = overviewItems();
   const clear = S.ov || S.ovDay || S.search ? '<button class="btn btn-sm btn-ghost" data-a="ov-clear">Zobrazit vše</button>' : '';
-  return `<div class="section-h"><h2 id="list-title">${esc(title)} <span class="tiny">${l.length}</span></h2>${clear}</div>
-    ${searchBox('Hledat akci, klienta, místo… (i ve starých)')}
+  return `<div class="section-h list-head"><h2 id="list-title">${esc(title)} <span class="tiny">${l.length}</span></h2>${searchBox('')}${clear}</div>
     <div id="list">${listBody()}</div>`;
 }
 
@@ -728,7 +727,7 @@ function nextBoxHtml() {
   const e = nextEvent();
   if (!e) return '';
   return `<section class="card nextbox" data-href="#/akce/${e.id}" tabindex="0" role="link" aria-label="Nejbližší akce: ${esc(e.title)} – otevřít detail">
-    <div class="rowhead"><h2>Nejbližší akce</h2><span class="tiny">klikněte pro detail</span></div>
+    <div class="rowhead"><h2>Nejbližší akce</h2></div>
     ${heroSummary(e, true)}
   </section>`;
 }
@@ -803,11 +802,12 @@ function monthGrid(action, selDay, compact = false) {
   for (let d = 1; d <= days; d++) {
     const ds = `${m.y}-${pad(m.m + 1)}-${pad(d)}`;
     const ev = (by[ds] || []).sort(byDate);
-    const cls = ['day', ds === t ? 'today' : '', ds === selDay ? 'sel' : '', ev.length ? 'has' : ''].join(' ') + we(lead + d - 1);
+    const live = ev.filter((e) => e.status !== 'zruseno'); // zrušené akce se v kalendáři neukazují
+    const cls = ['day', ds === t ? 'today' : '', ds === selDay ? 'sel' : '', live.length ? 'has' : ''].join(' ') + we(lead + d - 1);
     const tip = ev.map((e) => (e.start ? e.start + ' ' : '') + (e.title || 'Bez názvu') + (e.status === 'zruseno' ? ' (zrušeno)' : '')).join('\n');
     cells += `<button class="${cls}" data-a="${action}" data-v="${ds}" aria-pressed="${ds === selDay}" ${tip ? `title="${esc(tip)}"` : ''}
-      aria-label="${d}. ${m.m + 1}.${ev.length ? ', akcí: ' + ev.length : ''}">
-      <span class="num">${d}</span><span class="dots">${ev.slice(0, 3).map((e) => `<span class="dot dot-${tone(e)}"></span>`).join('')}${ev.length > 3 ? `<span class="more">+${ev.length - 3}</span>` : ''}</span>
+      aria-label="${d}. ${m.m + 1}.${live.length ? ', akcí: ' + live.length : ''}">
+      <span class="num">${d}</span><span class="ctimes">${live.slice(0, 2).map((e) => `<span class="ct t-${tone(e)}">${esc(e.start || e.arrive || '•')}</span>`).join('')}${live.length > 2 ? `<span class="more">+${live.length - 2}</span>` : ''}</span>
     </button>`;
   }
   const tail = (7 - ((lead + days) % 7)) % 7;
@@ -826,7 +826,7 @@ function monthGrid(action, selDay, compact = false) {
     <div class="weekdays" aria-hidden="true"><span>Po</span><span>Út</span><span>St</span><span>Čt</span><span>Pá</span><span class="we">So</span><span class="we">Ne</span></div>
     <div class="month cal2">${cells}</div>
     ${dayList}
-    <div class="legend"><span><i class="dot dot-red"></i>urgentně doplnit</span><span><i class="dot dot-yellow"></i>doplnit</span><span><i class="dot dot-blue"></i>poptávka</span><span><i class="dot dot-green"></i>v pořádku</span><span><i class="dot dot-orange"></i>bez reakce</span><span><i class="dot dot-purple"></i>čeká na peníze</span><span><i class="dot dot-dkgreen"></i>hotovo</span><span><i class="dot dot-black"></i>zrušeno</span></div>
+    <div class="legend"><span><i class="dot dot-red"></i>urgentně doplnit</span><span><i class="dot dot-yellow"></i>doplnit</span><span><i class="dot dot-blue"></i>poptávka</span><span><i class="dot dot-green"></i>v pořádku</span><span><i class="dot dot-orange"></i>bez reakce</span><span><i class="dot dot-purple"></i>čeká na peníze</span><span><i class="dot dot-dkgreen"></i>hotovo</span></div>
   </section>`;
 }
 
