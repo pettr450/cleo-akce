@@ -953,3 +953,58 @@ option.s-zruseno { text-decoration: none; }
   .ct.t-orange { color: #8a4300; }
   .ct.t-dkgreen { color: #155e33; }
 }
+
+/* Mobil: karta akce – víc textu, cena bez rozpisu dopravy, místo jen město */
+.w-town { display: none; }
+@media (max-width: 640px) {
+  .w-full { display: none; }
+  .w-town { display: inline; }
+  #ov-list.card { padding: 12px 8px; }
+  .evrow { display: flex; gap: 4px; }
+  .evrow > .flag:empty { display: none; }
+  .evrow > .ev { flex: 1; min-width: 0; }
+  .monthsep, .side .monthsep { padding-left: 4px; }
+  .ev { gap: 10px; padding: 10px; align-items: flex-start; }
+  .ev .datebox { width: 52px; }
+  .ev-title { align-items: flex-start; }
+  .ev-title > span:last-child { white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .price { padding-top: 2px; }
+  .price .pr-sub { display: none; }
+  .pr-main, .pr-free, .pr-none { font-size: 14px; }
+}
+
+/* ================= v0.19 ================= */
+/* Karty akcí: bez sloupce s ikonkou, stejné okraje vlevo i vpravo */
+.evrow { display: block; }
+.monthsep, .side .monthsep { padding-left: 4px; }
+#ov-list.card { padding-left: 12px; padding-right: 12px; }
+@media (max-width: 640px) { #ov-list.card { padding: 12px 10px; } }
+/* Doprava: malá ikonka auta s částkou */
+.pr-car { display: inline-flex; align-items: center; gap: 4px; }
+.pr-car svg { flex: none; opacity: .85; }
+.price .pr-sub.pr-car { display: inline-flex; }
+/* Nové z pošty: razítko NOVÉ / ZMĚNA, kompaktní položky, klik kamkoli */
+.inbox-list { gap: 6px; }
+.inbox-it { padding: 8px 10px; gap: 8px; }
+.inbox-it.tap { cursor: pointer; }
+.inbox-it.tap:hover { filter: brightness(1.1); }
+.inbox-tx { gap: 2px; }
+.inbox-h { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 15px; }
+.inbox-h b { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.inbox-sum { color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+.inbox-from { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stamp { flex: none; display: inline-block; padding: 2px 7px; border: 2px solid currentColor; border-radius: 6px; font-size: 11px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; line-height: 1.2; transform: rotate(-4deg); }
+.stamp.new { color: #fff; background: var(--accent); border-color: var(--accent); box-shadow: 0 0 10px rgba(210, 9, 68, .45); }
+.stamp.chg { color: #9cc6ff; background: rgba(106, 165, 255, .1); }
+.inbox-it .btn-row .btn-sm { min-height: 30px; }
+@media (max-width: 640px) {
+  .inbox-it { grid-template-columns: minmax(0, 1fr); }
+  .inbox-sum { -webkit-line-clamp: 2; }
+  .inbox-h { align-items: flex-start; }
+  .inbox-h b { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .inbox-h .stamp { margin-top: 2px; }
+}
+@media (prefers-color-scheme: light) {
+  .stamp.chg { color: #2f6fd6; background: #e3ecfb; }
+}
+.side .price .pr-sub.pr-car { display: none; }

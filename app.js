@@ -546,6 +546,7 @@ function packItems(e) {
   return [...new Set([...packList('vzdy'), ...(ins.includes('housle') ? packList('housle') : []), ...(ins.includes('zpev') ? packList('zpev') : []), ...(e.packExtra || [])].filter(Boolean))];
 }
 const MON3 = ['led', 'úno', 'bře', 'dub', 'kvě', 'čvn', 'čvc', 'srp', 'zář', 'říj', 'lis', 'pro'];
+const ICON_CAR = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 17h14v-5l-2-5H7l-2 5z"/><path d="M3 12h18"/><circle cx="7.5" cy="17" r="1.6"/><circle cx="16.5" cy="17" r="1.6"/></svg>';
 const ICON_WARN = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 2.5 1.8 20.5h20.4z" fill="#ff6b5e"/><path d="M12 9v5.5" stroke="#2a1214" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="17.4" r="1.4" fill="#2a1214"/></svg>';
 const ICON_ASK = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#f0c96a"/><path d="M9.3 9.4a2.8 2.8 0 1 1 3.9 2.6c-.8.4-1.2.9-1.2 1.8v.4" stroke="#2b2316" stroke-width="2.2" fill="none" stroke-linecap="round"/><circle cx="12" cy="17.4" r="1.3" fill="#2b2316"/></svg>';
 
@@ -555,8 +556,13 @@ const shortAddr = (a) => String(a || '').replace(/\b\d{3}\s?\d{2}\b/g, '').repla
 function cardMeta(e, quiet) {
   const t = isTime(e.start) ? `<b class="ev-time">${esc(e.start)}</b>` : quiet ? '' : '<span class="t-yellow">čas ?</span>';
   const where = e.address ? shortAddr(e.address) : e.place || '';
-  return [t, where ? esc(where) : quiet ? '' : '<span class="t-yellow">adresa ?</span>'].filter(Boolean).join('<span class="sep">·</span>') || '';
+  // Na mobilu se místo celé adresy ukáže jen město (třeba „Zlín“), aby se vešlo.
+  const town = where ? townOf(e) : '';
+  const w = !where ? '' : town && town !== where ? `<span class="w-full">${esc(where)}</span><span class="w-town">${esc(town)}</span>` : esc(where);
+  return [t, w || (quiet ? '' : '<span class="t-yellow">adresa ?</span>')].filter(Boolean).join('<span class="sep">·</span>') || '';
 }
+// Doprava jen malou ikonkou auta s částkou (u ceny „z toho“, u akce zdarma navíc).
+const carSub = (ces) => (ces ? `<span class="pr-sub pr-car" title="doprava">${ICON_CAR}${money(ces)}</span>` : '');
 function evCard(e, active = false) {
   const z = e.status === 'zruseno';
   const c = cat(e);
@@ -574,11 +580,10 @@ function evCard(e, active = false) {
   const hon = num(e.fee?.honorar);
   const ces = num(e.fee?.cestovne);
   const price = z ? ''
-    : isFree(e) ? `<span class="pr-main pr-free">Zdarma</span>${ces ? `<span class="pr-sub">doprava ${money(ces)}</span>` : ''}`
-    : hon ? `<span class="pr-main">${money(hon)}</span>${ces ? `<span class="pr-sub">z toho doprava ${money(ces)}</span>` : ''}`
-    : `<span class="pr-none">cena ?</span>${ces ? `<span class="pr-sub">doprava ${money(ces)}</span>` : ''}`;
-  const flag = c === 'red' ? `<span class="flag" title="Urgentně doplnit">${ICON_WARN}</span>` : '<span class="flag"></span>';
-  return `<div class="evrow">${flag}<a class="ev c-${tone(e)} ${active ? 'active' : ''}" href="#/akce/${e.id}" ${active ? 'aria-current="true"' : ''}>
+    : isFree(e) ? `<span class="pr-main pr-free">Zdarma</span>${carSub(ces)}`
+    : hon ? `<span class="pr-main">${money(hon)}</span>${carSub(ces)}`
+    : `<span class="pr-none">cena ?</span>${carSub(ces)}`;
+  return `<div class="evrow"><a class="ev c-${tone(e)} ${active ? 'active' : ''}" href="#/akce/${e.id}" ${active ? 'aria-current="true"' : ''}>
     <div class="datebox db-${tone(e)} ${isDate(e.date) ? '' : approxOf(e) ? 'approx' : 'nodate'}">${dateBox(e)}</div>
     <div class="ev-body">
       <span class="ev-title"><span class="${z ? 'strike' : ''}">${typeMeta(e.type).emo} ${esc(e.title || 'Bez názvu')}</span></span>
@@ -1407,18 +1412,23 @@ function inboxHtml() {
   const row = (it) => {
     const R = inboxR(it);
     const ev = find(it.eventId);
-    const head = it.status === 'created' && ev ? `Nová poptávka založena: <a href="#/akce/${ev.id}">${esc(ev.title)}</a>${isDate(ev.date) ? ` · ${esc(fmtDate(ev.date))}` : ''}`
-      : it.status === 'created' ? 'Nová poptávka založena (akce byla mezitím smazána)'
+    const chg = it.decision === 'uprava' && it.status !== 'created';
+    const stamp = chg ? '<span class="stamp chg">Změna</span>' : '<span class="stamp new">Nové</span>';
+    const when = ev && isDate(ev.date) ? ` · ${esc(fmtDate(ev.date))}` : '';
+    const head = it.status === 'created' && ev ? `${esc(ev.title)}${when}`
+      : it.status === 'created' ? 'Akce byla mezitím smazána'
       : it.status === 'creating' ? 'Zakládám novou poptávku…'
-      : it.decision === 'uprava' && ev ? `Změna k akci <a href="#/akce/${ev.id}">${esc(ev.title)}</a>${isDate(ev.date) ? ` · ${esc(fmtDate(ev.date))}` : ''}`
+      : chg && ev ? `${esc(ev.title)}${when}`
       : 'Nová poptávka – čeká na potvrzení';
     const btns = it.status === 'created'
-      ? `${ev ? `<a class="btn btn-sm" href="#/akce/${ev.id}">Otevřít</a>` : ''}<button class="btn btn-sm" data-a="inbox-ok" data-v="${it.id}">V pořádku</button>${ev ? `<button class="btn btn-sm btn-ghost" data-a="inbox-undo" data-v="${it.id}">Smazat akci</button>` : ''}`
+      ? `<button class="btn btn-sm" data-a="inbox-ok" data-v="${it.id}">V pořádku</button>${ev ? `<button class="btn btn-sm btn-ghost" data-a="inbox-undo" data-v="${it.id}">Smazat akci</button>` : ''}`
       : it.status === 'creating' ? ''
-      : `<button class="btn btn-sm btn-primary" data-a="inbox-open" data-v="${it.id}">${it.decision === 'uprava' ? 'Zobrazit změny' : 'Zobrazit a založit'}</button><button class="btn btn-sm btn-ghost" data-a="inbox-ok" data-v="${it.id}">Zahodit</button>`;
-    return `<li class="inbox-it"><div class="inbox-tx"><b>✉️ ${head}</b>
-      <span class="small">${esc(R.shrnuti || it.summary || '')}</span>
-      <span class="tiny muted">${esc(String(it.from || '').replace(/<.*>/, '').trim())} · ${esc(it.subject || '')} · ${esc(fmtAt(it.mailAt || it.createdAt))}</span></div>
+      : `<button class="btn btn-sm btn-primary" data-a="inbox-open" data-v="${it.id}">${chg ? 'Zobrazit změny' : 'Zobrazit a založit'}</button><button class="btn btn-sm btn-ghost" data-a="inbox-ok" data-v="${it.id}">Zahodit</button>`;
+    // Klik kamkoli do položky: založená akce → detail, jinak stejně jako hlavní tlačítko.
+    const tap = it.status === 'created' && ev ? `data-href="#/akce/${ev.id}" role="link" tabindex="0"` : it.status === 'creating' ? '' : `data-tap="[data-a=inbox-open]"`;
+    return `<li class="inbox-it ${tap ? 'tap' : ''}" ${tap}><div class="inbox-tx"><span class="inbox-h">${stamp}<b>${head}</b></span>
+      <span class="small inbox-sum">${esc(R.shrnuti || it.summary || '')}</span>
+      <span class="tiny muted inbox-from">${esc(String(it.from || '').replace(/<.*>/, '').trim())} · ${esc(fmtAt(it.mailAt || it.createdAt))}</span></div>
       <div class="btn-row tight">${btns}</div></li>`;
   };
   return `<section class="card inbox"><div class="rowhead"><h2>Nové z pošty <span class="count">${list.length}</span></h2></div><ul class="inbox-list">${list.map(row).join('')}</ul></section>`;
@@ -3350,8 +3360,11 @@ document.addEventListener('focusout', async (ev) => {
 });
 // Box „Nejbližší akce“: klik kamkoli (kromě odkazů a tlačítek) otevře detail.
 document.addEventListener('click', (ev) => {
+  if (ev.target.closest('a, button, input, select, textarea')) return;
   const h = ev.target.closest('[data-href]');
-  if (h && !ev.target.closest('a, button, input, select, textarea')) location.hash = h.dataset.href;
+  if (h) { location.hash = h.dataset.href; return; }
+  const t = ev.target.closest('[data-tap]');
+  if (t) t.querySelector(t.dataset.tap)?.click();
 });
 document.addEventListener('keydown', (ev) => {
   const h = ev.target.closest?.('[data-href]');
