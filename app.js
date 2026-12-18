@@ -478,6 +478,7 @@ function renderNow(force = false) {
   $app.innerHTML = layout(r) + `<main class="wrap">${body}</main>`;
   const side2 = document.querySelector('.side');
   if (side2) side2.scrollTop = sideTop;
+  mobileFields($app);
   document.querySelectorAll('textarea.auto').forEach(autosize);
   setHeaderHeight();
   if (r.name === 'akce' && r.id && !r.sub) { autoTravel(find(r.id)); suggestAddress(find(r.id)); checkAddress(find(r.id)); autoDeparture(find(r.id)); }
@@ -495,6 +496,23 @@ function setHeaderHeight() {
 window.addEventListener('resize', setHeaderHeight);
 const isEditing = () => { const a = document.activeElement; return !!a && a !== document.body && a.matches('#app input, #app textarea, #app select') && a.type !== 'checkbox'; };
 // Výška podle obsahu.
+// Na mobilu se jednořádková textová pole nahradí zalamovacími (jako Poznámky): celý text je vidět
+// a stránka jde posouvat prstem i přes pole. Enter pole uloží, nový řádek nevkládá.
+const MOBILE = window.matchMedia('(max-width: 640px)');
+function mobileFields(root) {
+  if (!MOBILE.matches || !root) return;
+  root.querySelectorAll('input.ix').forEach((i) => {
+    const t = (i.getAttribute('type') || 'text').toLowerCase();
+    if (!['text', 'tel', 'email', 'url', 'search'].includes(t) || i.inputMode === 'decimal' || i.inputMode === 'numeric' || i.classList.contains('num')) return;
+    const ta = document.createElement('textarea');
+    [...i.attributes].forEach((a) => { if (!['type', 'value'].includes(a.name)) ta.setAttribute(a.name, a.value); });
+    if (t === 'tel' || t === 'email' || t === 'url') ta.setAttribute('inputmode', t);
+    ta.classList.add('auto', 'one');
+    ta.rows = 1;
+    ta.value = i.value;
+    i.replaceWith(ta);
+  });
+}
 const autosize = (t) => {
   t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px';
 };
@@ -503,6 +521,7 @@ function layout(r) {
   return `<header class="top"><div class="top-in">
     <a class="brand" href="#/prehled" aria-label="Cleo – přehled"><span class="logo-box"><img class="logo-l" src="logo-l.svg" alt="" width="34" height="37"><img class="logo-d" src="logo-d.svg" alt="" width="34" height="37"></span><span class="brand-tx">akce</span></a>
     <div class="top-act">
+      ${S.user && inboxList().length ? `<button class="btn mailbtn ${S.inboxOpen ? 'on' : ''}" data-a="inbox-toggle" aria-label="Nové z pošty: ${inboxList().length}" aria-expanded="${!!S.inboxOpen}">${icon('mail', 18)}<span class="mail-n">${inboxList().length}</span></button>` : ''}
       <a class="btn btn-primary add" href="#/nova">${icon('plus')}<span>Nová<span class="long"> akce</span></span></a>
       <a class="btn btn-icon gear" href="#/nastaveni" aria-label="Nastavení" title="Nastavení" ${r.name === 'nastaveni' ? 'aria-current="page"' : ''}>${icon('gear', 20)}</a>
     </div>
@@ -766,12 +785,16 @@ function viewOverview() {
       <span class="lamp" aria-hidden="true"></span><b>${n}</b><span>${label}</span></button>`;
   }).join('');
   return `
-  ${inboxHtml()}
+  <div class="inbox-wrap ${S.inboxOpen ? 'open' : ''}">${inboxHtml()}</div>
   ${nudgesHtml()}
   <div class="lights">${tiles}</div>
   ${cr && cr.pct < 20 ? `<p class="warnbox">Kredit Claude dochází: zbývá asi $${cr.left.toFixed(2)} z $${cr.credit.toFixed(2)} (${cr.pct} %). Dobijte ho na console.anthropic.com a v Nastavení upravte celkový kredit.</p>` : ''}
   <div class="ovgrid">
     ${nextBoxHtml()}
+    <label class="ovsel-wrap"><span class="sr-only">Zobrazit</span><select id="ovsel" class="in ovsel" aria-label="Které akce zobrazit">
+      <option value="" ${!S.ov ? 'selected' : ''}>Nadcházející akce</option>
+      ${OV.map(([k, , label]) => `<option value="${k}" ${S.ov === k ? 'selected' : ''}>${esc(label)} (${S.events.filter(BUCKET[k]).length})</option>`).join('')}
+    </select></label>
     <section class="card" id="ov-list">${overviewList()}</section>
     <div class="ovside">
       ${monthGrid('ovday', S.calDay, true)}
@@ -892,9 +915,9 @@ function timelineHtml(d, F) {
   const items = [...main.map((m) => ({ ...m, type: 'main' })), ...customPlan(d).map((x) => ({ ...x, type: 'plan', key: x.time || '99', r: 5 }))]
     .sort((a, b) => (a.key || '').localeCompare(b.key || '') || a.r - b.r);
   const dep = d.departureAuto && d.departure ? '<span class="tiny muted">spočítáno z cesty</span>' : '';
-  const arr = autoArrive(d) ? `<span class="tiny muted auto-t">automaticky ${autoArrive(d)} (${prepMinutes()} min před začátkem)</span>` : '';
+  const arr = F.D && autoArrive(d) ? `<span class="tiny muted auto-t" title="${prepMinutes()} min před začátkem hraní">auto</span>` : '';
   return items.map((it) => (it.type === 'main'
-    ? `<div class="tl-row main"><span class="tl-dot" aria-hidden="true"></span>${F.input(it.k, d[it.k], '', 'time', 'time ' + (it.k === 'arrive' ? (d.arrive || d.start ? '' : 'need') : ''))}<span class="tl-lbl">${it.l}${it.k === 'departure' && dep ? ' ' + dep : ''}${it.k === 'arrive' && arr ? ' ' + arr : ''}</span><span></span><span></span></div>`
+    ? `<div class="tl-row main"><span class="tl-dot" aria-hidden="true"></span>${it.k === 'arrive' && arr ? F.input('arrive', autoArrive(d), '', 'time', 'time auto-val') : F.input(it.k, d[it.k], '', 'time', 'time ' + (it.k === 'arrive' ? (d.arrive || d.start ? '' : 'need') : ''))}<span class="tl-lbl">${it.l}${it.k === 'departure' && dep ? ' ' + dep : ''}${it.k === 'arrive' && arr ? ' ' + arr : ''}</span><span></span><span></span></div>`
     : planEdit(it))).join('');
 }
 
@@ -1438,8 +1461,9 @@ async function inboxCreate(it) {
   });
   return ref.id;
 }
+const inboxList = () => S.inbox.filter((it) => it.status !== 'done' && !(it.status === 'created' && find(it.eventId)?.status === 'zruseno'));
 function inboxHtml() {
-  const list = S.inbox.filter((it) => it.status !== 'done' && !(it.status === 'created' && find(it.eventId)?.status === 'zruseno'));
+  const list = inboxList();
   if (!list.length) return '';
   const fmtAt = (v) => { const d = new Date(v); return isNaN(d) ? '' : `${d.getDate()}. ${d.getMonth() + 1}. ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
   const row = (it) => {
@@ -3114,7 +3138,9 @@ document.addEventListener('click', async (ev) => {
     if (a === 'row-add') {
       const box = el.parentElement.querySelector(`[data-list="${el.dataset.v}"]`);
       box.insertAdjacentHTML('beforeend', { contacts: contactEdit, schedule: planEdit, costs: costEdit }[el.dataset.v]());
-      box.lastElementChild.querySelector('input')?.focus();
+      mobileFields(box.lastElementChild);
+      box.lastElementChild.querySelectorAll('textarea.auto').forEach(autosize);
+      box.lastElementChild.querySelector('input, textarea')?.focus();
     }
     if (a === 'row-del') {
       const box = el.closest('[data-list]');
@@ -3179,6 +3205,8 @@ document.addEventListener('click', async (ev) => {
       const ev = it && find(it.eventId);
       if (ev && confirm(`Smazat akci „${ev.title}“, kterou skript založil z e-mailu?`)) { await deleteDoc(evRef(ev.id)); await deleteDoc(inboxRef(it.id)); toast('Smazáno'); }
     }
+    // Mobil: „Nové z pošty“ se rozbalí až po klepnutí na obálku v horní liště.
+    if (a === 'inbox-toggle') { if (route().name !== 'prehled') { S.inboxOpen = true; location.hash = '#/prehled'; } else { S.inboxOpen = !S.inboxOpen; render(true); window.scrollTo(0, 0); } }
     if (a === 'inbox-open') {
       const it = S.inbox.find((x) => x.id === el.dataset.v);
       if (it) {
@@ -3332,6 +3360,7 @@ document.addEventListener('change', async (ev) => {
     ['travelKm', 'travelMin', 'travelRate', 'travelHr'].forEach((k) => { el.form[k].value = ''; });
     toast('Místo se změnilo, adresu jsem smazal. Napište novou nebo vyberte z nabídky.');
   }
+  if (el.id === 'ovsel') { S.ov = el.value; S.ovDay = ''; render(true); return; }
   if (el.tagName === 'SELECT' && el.closest('#edit')) { el.dataset.touched = '1'; if (el.dataset.ai) { delete el.dataset.ai; el.classList.remove('aifill'); } }
   const r = route();
   const e = r.id ? find(r.id) : null;
@@ -3430,7 +3459,7 @@ document.addEventListener('keydown', (ev) => {
   if (h && ev.target === h && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); location.hash = h.dataset.href; }
 });
 document.addEventListener('keydown', (ev) => {
-  if (ev.key === 'Enter' && ev.target.matches('input.ix')) { ev.preventDefault(); ev.target.blur(); }
+  if (ev.key === 'Enter' && ev.target.matches('input.ix, textarea.one')) { ev.preventDefault(); ev.target.blur(); }
   if (ev.key === 'Escape' && ev.target.matches('.ix')) { if (!ev.target.closest('[data-list]')) ev.target.value = ev.target.dataset.v ?? ev.target.value; acClose(); ev.target.blur(); }
 });
 

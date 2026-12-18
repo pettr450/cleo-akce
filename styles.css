@@ -1033,3 +1033,38 @@ option.s-zruseno { text-decoration: none; }
 @media (min-width: 1600px) { .sgrid { column-count: 3; } }
 .sgrid textarea { max-width: 100%; }
 textarea.in.fit { min-height: 0; }
+
+/* ================= v0.20 ================= */
+/* Obálka „Nové z pošty“ v horní liště a výběr filtru – jen na mobilu */
+.mailbtn, .ovsel-wrap { display: none; }
+@media (max-width: 640px) {
+  .mailbtn { display: inline-flex; position: relative; min-height: 40px; padding: 0 10px; gap: 6px; border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+  .mailbtn .mail-n { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 12px; font-weight: 800; }
+  .mailbtn.on { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--accent); }
+  .top-act { gap: 8px; }
+  .top-act .gear { width: 40px; height: 40px; }
+  .inbox-wrap:not(.open) { display: none; }
+  /* Dlaždice s počty se na mobilu nahradí jedním rozbalovacím seznamem pod nejbližší akcí */
+  .lights { display: none; }
+  .ovsel-wrap { display: block; }
+  .ovsel { min-height: 42px; font-size: 15px; font-weight: 600; appearance: none; -webkit-appearance: none; padding-right: 34px; background-color: var(--surface);
+    background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+    background-position: calc(100% - 18px) 55%, calc(100% - 12px) 55%; background-size: 6px 6px; background-repeat: no-repeat; }
+}
+/* Mobil: zalamovací pole místo jednořádkových */
+textarea.ix.one { resize: none; overflow: hidden; display: block; min-height: 0; line-height: 1.35; font-family: inherit; }
+/* Harmonogram na mobilu: sloupec s časem podle šířky pole, nic se nepřekrývá */
+@media (max-width: 640px) {
+  .tl-row, .irow.plan.tl-row { grid-template-columns: 14px auto minmax(0, 1fr) 34px; gap: 6px 8px; align-items: start; }
+  .tl-row > .tl-dot { margin-top: 12px; }
+  .tl-row .tl-lbl { padding-top: 7px; }
+  .tl-row .ix.time { width: 104px; min-width: 0; }
+  .irow.plan.tl-row .small { grid-column: 3 / 4; }
+  .irow.plan.tl-row > .ic-btn { grid-column: 4; grid-row: 1; }
+}
+.ix.auto-val { color: var(--muted); font-style: italic; }
+/* Sbalené karty Dokumenty / E-maily / Historie změn: menší a vycentrované */
+.card.fold { padding-top: 12px; padding-bottom: 12px; }
+.card.fold:not([open]) { gap: 0; }
+.card.fold summary { min-height: 32px; }
+.card.fold[open] summary { margin-bottom: 0; }
