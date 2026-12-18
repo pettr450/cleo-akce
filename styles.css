@@ -699,13 +699,14 @@ h1 { text-transform: uppercase; letter-spacing: .12em; font-weight: 600; }
 /* Tisk A4 */
 #print-area { display: none; }
 @media print {
-  @page { size: A4; margin: 12mm; }
+  @page { size: A4; margin: 0; }
+  #print-area { padding: 12mm; }
   body { background: #fff !important; }
   body > *:not(#print-area) { display: none !important; }
-  #print-area { display: block !important; color: #000; font: 10.5pt/1.35 'Open Sans', Arial, sans-serif; }
-  .pr h1 { font-size: 17pt; margin: 0 0 2mm; text-transform: none; letter-spacing: 0; }
-  .pr-big { font-size: 12.5pt; margin: 0 0 3mm; }
-  .pr h2 { font-size: 11.5pt; margin: 4mm 0 1mm; border-bottom: 1px solid #999; padding-bottom: 1mm; }
+  #print-area { display: block !important; color: #000; font-family: 'Open Sans', Arial, sans-serif; line-height: 1.35; }
+  .pr h1 { font-size: 1.62em; margin: 0 0 2mm; text-transform: none; letter-spacing: 0; }
+  .pr-big { font-size: 1.19em; margin: 0 0 3mm; }
+  .pr h2 { font-size: 1.1em; margin: 4mm 0 1mm; border-bottom: 1px solid #999; padding-bottom: 1mm; }
   .pr table { border-collapse: collapse; width: 100%; }
   .pr th { text-align: left; vertical-align: top; width: 32mm; padding: .6mm 3mm .6mm 0; font-weight: 600; color: #333; }
   .pr td { padding: .6mm 0; }
@@ -996,6 +997,7 @@ option.s-zruseno { text-decoration: none; }
 .stamp { flex: none; display: inline-block; padding: 2px 7px; border: 2px solid currentColor; border-radius: 6px; font-size: 11px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; line-height: 1.2; transform: rotate(-4deg); }
 .stamp.new { color: #fff; background: var(--accent); border-color: var(--accent); box-shadow: 0 0 10px rgba(210, 9, 68, .45); }
 .stamp.chg { color: #9cc6ff; background: rgba(106, 165, 255, .1); }
+.stamp.off { color: #a6a6ac; background: #08080a; transform: none; }
 .inbox-it .btn-row .btn-sm { min-height: 30px; }
 @media (max-width: 640px) {
   .inbox-it { grid-template-columns: minmax(0, 1fr); }
@@ -1008,3 +1010,26 @@ option.s-zruseno { text-decoration: none; }
   .stamp.chg { color: #2f6fd6; background: #e3ecfb; }
 }
 .side .price .pr-sub.pr-car { display: none; }
+
+/* Tisk: bez záhlaví a zápatí prohlížeče (adresa stránky), datum a čas tisku drobně vpravo nahoře.
+   Stejná písma i mimo tisk, aby šlo před tiskem změřit, jestli se akce vejde na jednu A4. */
+#print-area { color: #000; font-family: 'Open Sans', Arial, sans-serif; line-height: 1.35; }
+#print-area .pr h1 { font-size: 1.62em; margin: 0 0 2mm; text-transform: none; letter-spacing: 0; }
+#print-area .pr-big { font-size: 1.19em; margin: 0 0 3mm; }
+#print-area .pr h2 { font-size: 1.1em; margin: 4mm 0 1mm; border-bottom: 1px solid #999; padding-bottom: 1mm; }
+#print-area .pr table { border-collapse: collapse; width: 100%; }
+#print-area .pr th { text-align: left; vertical-align: top; width: 32mm; padding: .6mm 3mm .6mm 0; font-weight: 600; color: #333; }
+#print-area .pr td { padding: .6mm 0; }
+#print-area .pr-notes { white-space: pre-wrap; margin: 0; }
+#print-area .pr-pack { columns: 2; margin: 0; padding: 0; list-style: none; }
+#print-area .pr-stamp { float: right; font-size: .8em; color: #666; margin: 0 0 0 4mm; }
+.auto-t { font-style: italic; }
+
+/* Nastavení: karty se skládají do sloupců pod sebe bez prázdných děr (místo mřížky se stejně vysokými řádky) */
+@media (min-width: 1000px) {
+  .sgrid { display: block; column-count: 2; column-gap: 20px; }
+  .sgrid > * { break-inside: avoid; page-break-inside: avoid; margin: 0 0 16px; width: 100%; }
+}
+@media (min-width: 1600px) { .sgrid { column-count: 3; } }
+.sgrid textarea { max-width: 100%; }
+textarea.in.fit { min-height: 0; }

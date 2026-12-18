@@ -117,7 +117,11 @@ const mapsDir = (q, geo) => 'https://www.google.com/maps/dir/?api=1&destination=
 // Jedna událost pro kalendář – stejný obsah pro tlačítko „Google Kalendář“ i pro automatické vkládání skriptem.
 // Barvy Google: 7 Paví (poptávka), 10 Bazalková (potvrzeno), 8 Grafitová (zrušeno).
 const GCAL_COLOR = { poptavka: '7', ok: '10', zruseno: '8' };
-const addMin = (t, m) => { const x = +t.slice(0, 2) * 60 + +t.slice(3) + m; return `${pad(Math.floor(x / 60) % 24)}:${pad(x % 60)}`; };
+const addMin = (t, m) => { const x = (((+t.slice(0, 2) * 60 + +t.slice(3) + m) % 1440) + 1440) % 1440; return `${pad(Math.floor(x / 60))}:${pad(x % 60)}`; };
+// Kdy být na místě: zadaný čas, jinak automaticky začátek hraní minus příprava (Nastavení, výchozí 30 min).
+const prepMinutes = () => (S.settings.prepMin === undefined || S.settings.prepMin === '' ? 30 : num(S.settings.prepMin));
+const autoArrive = (e) => (!isTime(e.arrive) && isTime(e.start) ? addMin(e.start, -prepMinutes()) : '');
+const arriveOf = (e) => (isTime(e.arrive) ? e.arrive : autoArrive(e));
 function gcalSpec(e) {
   if (!isDate(e.date) || e.status === 'bezodpovedi') return null;
   const town = townOf(e);
@@ -126,15 +130,15 @@ function gcalSpec(e) {
   const title = z ? 'ZRUŠENO – ' + base : e.status === 'poptavka' ? 'POUZE POPTÁVKA – ' + base : base;
   // Od odjezdu do konce hraní (bez odjezdu od příjezdu, jinak od začátku hraní).
   // Bez časů orientačně 12:00–20:00 – celodenní událost se v Google Kalendáři snadno přehlédne. Po upřesnění se přepíše.
-  const noTime = ![e.departure, e.arrive, e.start].some(isTime);
-  const from = noTime ? '12:00' : [e.departure, e.arrive, e.start].find(isTime);
+  const noTime = ![e.departure, arriveOf(e), e.start].some(isTime);
+  const from = noTime ? '12:00' : [e.departure, arriveOf(e), e.start].find(isTime);
   let to = noTime ? '20:00' : isTime(e.end) ? e.end : isTime(e.start) ? addMin(e.start, 120) : addMin(from, 180);
   let endDate = e.date;
   if (to <= from) { const n = toDate(e.date); n.setDate(n.getDate() + 1); endDate = ymd(n); }
   const fee = e.fee || {};
   const price = isFree(e) ? 'zdarma' + (num(fee.cestovne) ? ` (doprava ${money(fee.cestovne)})` : '')
     : num(fee.honorar) ? money(fee.honorar) + (num(fee.cestovne) ? ` (z toho doprava ${money(fee.cestovne)})` : '') : '';
-  const times = [isTime(e.departure) ? 'odjezd ' + e.departure : '', isTime(e.arrive) ? 'na místě ' + e.arrive : '', isTime(e.start) ? 'hraní ' + e.start + (isTime(e.end) ? '–' + e.end : '') : ''].filter(Boolean).join(' · ');
+  const times = [isTime(e.departure) ? 'odjezd ' + e.departure : '', arriveOf(e) ? 'na místě ' + arriveOf(e) : '', isTime(e.start) ? 'hraní ' + e.start + (isTime(e.end) ? '–' + e.end : '') : ''].filter(Boolean).join(' · ');
   const info = [['Dress code', e.info?.dresscode], ['Kde hraje', e.spot], ['Parkování', e.parking]].filter(([, v]) => v).map(([l, v]) => `${l}: ${v}`);
   const plan = timelineItems(e).filter((x) => !x.main).map((x) => [x.time, x.what, x.music].filter(Boolean).join(' '));
   const desc = [
@@ -876,19 +880,21 @@ const MAIN_TIMES = [['departure', 'Odjezd'], ['arrive', 'Na místě'], ['start',
 const AUTO_WHAT = new Set(['Odjezd', 'Příjezd na místo', 'Na místě', 'Začátek hraní', 'Konec hraní']);
 const customPlan = (d) => (d.schedule || []).filter((x) => !AUTO_WHAT.has((x.what || '').trim()));
 function timelineItems(d) {
-  const main = MAIN_TIMES.filter(([k]) => isTime(d[k])).map(([k, l]) => ({ time: d[k], what: l, music: '', main: k }));
+  const tv = (k) => (k === 'arrive' ? arriveOf(d) : d[k]);
+  const main = MAIN_TIMES.filter(([k]) => isTime(tv(k))).map(([k, l]) => ({ time: tv(k), what: l, music: '', main: k }));
   return [...main, ...customPlan(d).filter((x) => x.time || x.what)].sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
 }
 function timelineHtml(d, F) {
   const rank = { departure: 0, arrive: 1, start: 2, end: 9 };
   // Řadí se podle času; hlavní řádek bez času drží své místo vůči ostatním hlavním.
   let last = '';
-  const main = MAIN_TIMES.map(([k, l]) => { const t = isTime(d[k]) ? d[k] : ''; const key = t || last; if (t) last = t; return { k, l, t, key, r: rank[k] }; });
+  const main = MAIN_TIMES.map(([k, l]) => { const t = isTime(k === 'arrive' ? arriveOf(d) : d[k]) ? (k === 'arrive' ? arriveOf(d) : d[k]) : ''; const key = t || last; if (t) last = t; return { k, l, t, key, r: rank[k] }; });
   const items = [...main.map((m) => ({ ...m, type: 'main' })), ...customPlan(d).map((x) => ({ ...x, type: 'plan', key: x.time || '99', r: 5 }))]
     .sort((a, b) => (a.key || '').localeCompare(b.key || '') || a.r - b.r);
   const dep = d.departureAuto && d.departure ? '<span class="tiny muted">spočítáno z cesty</span>' : '';
+  const arr = autoArrive(d) ? `<span class="tiny muted auto-t">automaticky ${autoArrive(d)} (${prepMinutes()} min před začátkem)</span>` : '';
   return items.map((it) => (it.type === 'main'
-    ? `<div class="tl-row main"><span class="tl-dot" aria-hidden="true"></span>${F.input(it.k, d[it.k], '', 'time', 'time ' + (it.k === 'arrive' ? (d.arrive || d.start ? '' : 'need') : ''))}<span class="tl-lbl">${it.l}${it.k === 'departure' && dep ? ' ' + dep : ''}</span><span></span><span></span></div>`
+    ? `<div class="tl-row main"><span class="tl-dot" aria-hidden="true"></span>${F.input(it.k, d[it.k], '', 'time', 'time ' + (it.k === 'arrive' ? (d.arrive || d.start ? '' : 'need') : ''))}<span class="tl-lbl">${it.l}${it.k === 'departure' && dep ? ' ' + dep : ''}${it.k === 'arrive' && arr ? ' ' + arr : ''}</span><span></span><span></span></div>`
     : planEdit(it))).join('');
 }
 
@@ -1280,7 +1286,7 @@ function heroSummary(e, full = false) {
   const rel = left === null || left < 0 ? '' : left === 0 ? 'dnes' : left === 1 ? 'zítra' : `za ${left} ${left < 5 ? 'dny' : 'dní'}`;
   const date = isDate(e.date) ? `<b>${cap(WD[toDate(e.date).getDay()])} ${toDate(e.date).getDate()}. ${toDate(e.date).getMonth() + 1}. ${toDate(e.date).getFullYear()}</b>${rel ? ` · ${rel}` : ''}`
     : approxOf(e) ? `${cap(approxText(approxOf(e)))} · přesné datum zatím není` : miss('datum chybí');
-  const times = [e.start ? `hraní <b>${esc(e.start)}${e.end ? '–' + esc(e.end) : ''}</b>` : miss('čas hraní ?'), e.arrive ? `na místě ${esc(e.arrive)}` : ''].filter(Boolean).join(' · ');
+  const times = [e.start ? `hraní <b>${esc(e.start)}${e.end ? '–' + esc(e.end) : ''}</b>` : miss('čas hraní ?'), arriveOf(e) ? `na místě ${esc(arriveOf(e))}` : ''].filter(Boolean).join(' · ');
   const dep = departureText(e);
   const depWhy = !e.travel?.min ? (e.address || e.place ? 'cesta se počítá' : 'chybí adresa') : 'chybí čas';
   // Kde: tučně adresa (ulice a číslo), pak obec, název místa až nakonec.
@@ -1324,7 +1330,7 @@ function boxStates(d) {
   const pk = packItems(d);
   return {
     kde: !d.address || !isPreciseAddr(d) || addrWarn(d) ? 'crit' : 'ok',
-    kdy: kdyCrit ? 'crit' : !isDate(d.date) || !d.arrive || !d.start || !d.end ? 'soft' : 'ok',
+    kdy: kdyCrit ? 'crit' : !isDate(d.date) || !arriveOf(d) || !d.start || !d.end ? 'soft' : 'ok',
     kontakt: (d.contacts || []).some((c) => c.phone) ? 'ok' : 'crit',
     penize: num(d.fee?.honorar) || isFree(d) ? 'ok' : 'soft',
     info: d.info?.repertoar && d.info?.ozvuceni && instrOf(d).length ? 'ok' : 'soft',
@@ -1366,7 +1372,13 @@ const inboxR = (it) => { try { return JSON.parse(it.resultJson || '{}'); } catch
 const inboxBusy = new Set();
 // Nové poptávky z pošty se založí samy (dá se vypnout v Nastavení). Změny u existujících akcí čekají na potvrzení.
 function autoInbox() {
-  if (!S.loaded || S.settings.autoCreate === false) return;
+  if (!S.loaded) return;
+  // Akce založená z pošty byla mezitím zrušena → oznámení už nemá smysl, zmizí samo.
+  S.inbox.filter((it) => it.status === 'created' && find(it.eventId)?.status === 'zruseno' && !inboxBusy.has(it.id)).forEach((it) => {
+    inboxBusy.add(it.id);
+    deleteDoc(inboxRef(it.id)).catch(() => inboxBusy.delete(it.id));
+  });
+  if (S.settings.autoCreate === false) return;
   S.inbox.filter((it) => it.status === 'new' && it.decision === 'nova' && !inboxBusy.has(it.id)).forEach(async (it) => {
     inboxBusy.add(it.id);
     try {
@@ -1377,6 +1389,8 @@ function autoInbox() {
         return true;
       });
       if (!mine) return;
+      const dup = inboxDuplicate(it);
+      if (dup) { await updateDoc(inboxRef(it.id), { status: 'new', decision: 'uprava', eventId: dup.id, dupOf: dup.id }); return; }
       const id = await inboxCreate(it);
       await updateDoc(inboxRef(it.id), { status: 'created', eventId: id });
     } catch (err) {
@@ -1384,6 +1398,25 @@ function autoInbox() {
       console.warn('Založení z pošty se nepovedlo', err);
     }
   });
+}
+// Než se z pošty založí nová akce: neexistuje už akce se stejným datem a stejným klientem (e-mail, telefon, jméno)
+// nebo podobným názvem či místem? Pak se e-mail jen nabídne jako změna / doplnění té akce.
+function inboxDuplicate(it) {
+  const R = inboxR(it);
+  const d = R.pole?.date;
+  if (!isDate(d)) return null;
+  const words = (x) => new Set(norm(x).split(/[^a-z0-9]+/).filter((w) => w.length > 3 && !['svatba', 'firemni', 'akce', 'vecirek', 'oslava', 'koncert', 'poptavka'].includes(w)));
+  const digits = (x) => String(x || '').replace(/\D/g, '').slice(-9);
+  const kont = R.kontakty || [];
+  const mails = new Set(kont.map((c) => (c.email || '').toLowerCase()).filter(Boolean));
+  const phones = new Set(kont.map((c) => digits(c.phone)).filter((x) => x.length === 9));
+  const wa = words([R.pole?.title, R.pole?.place, ...kont.map((c) => c.name)].filter(Boolean).join(' '));
+  return S.events.find((e) => {
+    if (e.date !== d) return false;
+    if ((e.contacts || []).some((c) => (c.email && mails.has(c.email.toLowerCase())) || phones.has(digits(c.phone)))) return true;
+    const wb = words([e.title, e.place, ...(e.contacts || []).map((c) => c.name)].filter(Boolean).join(' '));
+    return [...wa].some((w) => wb.has(w));
+  }) || null;
 }
 async function inboxCreate(it) {
   const R = inboxR(it);
@@ -1406,14 +1439,17 @@ async function inboxCreate(it) {
   return ref.id;
 }
 function inboxHtml() {
-  const list = S.inbox.filter((it) => it.status !== 'done');
+  const list = S.inbox.filter((it) => it.status !== 'done' && !(it.status === 'created' && find(it.eventId)?.status === 'zruseno'));
   if (!list.length) return '';
   const fmtAt = (v) => { const d = new Date(v); return isNaN(d) ? '' : `${d.getDate()}. ${d.getMonth() + 1}. ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
   const row = (it) => {
     const R = inboxR(it);
     const ev = find(it.eventId);
     const chg = it.decision === 'uprava' && it.status !== 'created';
-    const stamp = chg ? '<span class="stamp chg">Změna</span>' : '<span class="stamp new">Nové</span>';
+    const dead = ev && ev.status === 'zruseno';
+    const stamp = chg && dead ? '<span class="stamp off">Zrušená akce</span>'
+      : chg ? `<span class="stamp chg">${it.dupOf ? 'Doplnění' : 'Změna'}</span>` : '<span class="stamp new">Nové</span>';
+    const cancelBtn = ev && !dead ? `<button class="btn btn-sm" data-a="inbox-reject" data-v="${it.id}">Zrušeno</button>` : '';
     const when = ev && isDate(ev.date) ? ` · ${esc(fmtDate(ev.date))}` : '';
     const head = it.status === 'created' && ev ? `${esc(ev.title)}${when}`
       : it.status === 'created' ? 'Akce byla mezitím smazána'
@@ -1421,9 +1457,10 @@ function inboxHtml() {
       : chg && ev ? `${esc(ev.title)}${when}`
       : 'Nová poptávka – čeká na potvrzení';
     const btns = it.status === 'created'
-      ? `<button class="btn btn-sm" data-a="inbox-ok" data-v="${it.id}">V pořádku</button>${ev ? `<button class="btn btn-sm btn-ghost" data-a="inbox-undo" data-v="${it.id}">Smazat akci</button>` : ''}`
+      ? `<button class="btn btn-sm" data-a="inbox-ok" data-v="${it.id}">V pořádku</button>${cancelBtn}${ev ? `<button class="btn btn-sm btn-ghost" data-a="inbox-undo" data-v="${it.id}">Smazat akci</button>` : ''}`
       : it.status === 'creating' ? ''
-      : `<button class="btn btn-sm btn-primary" data-a="inbox-open" data-v="${it.id}">${chg ? 'Zobrazit změny' : 'Zobrazit a založit'}</button><button class="btn btn-sm btn-ghost" data-a="inbox-ok" data-v="${it.id}">Zahodit</button>`;
+      : dead ? `<button class="btn btn-sm btn-primary" data-a="inbox-ok" data-v="${it.id}">Zahodit</button><button class="btn btn-sm" data-a="inbox-open" data-v="${it.id}">Zobrazit změny</button>`
+      : `<button class="btn btn-sm btn-primary" data-a="inbox-open" data-v="${it.id}">${chg ? 'Zobrazit změny' : 'Zobrazit a založit'}</button>${chg ? cancelBtn : ''}<button class="btn btn-sm btn-ghost" data-a="inbox-ok" data-v="${it.id}">Zahodit</button>`;
     // Klik kamkoli do položky: založená akce → detail, jinak stejně jako hlavní tlačítko.
     const tap = it.status === 'created' && ev ? `data-href="#/akce/${ev.id}" role="link" tabindex="0"` : it.status === 'creating' ? '' : `data-tap="[data-a=inbox-open]"`;
     return `<li class="inbox-it ${tap ? 'tap' : ''}" ${tap}><div class="inbox-tx"><span class="inbox-h">${stamp}<b>${head}</b></span>
@@ -1457,10 +1494,11 @@ function printHtml(e) {
   const info = [...infoFor(e).map(([k, l]) => [l, e.info?.[k]]), ['Kde přesně hraje', e.spot], ['Parkování', e.parking], ['Plán B', e.planB]].filter(([, v]) => v);
   const items = packItems(e);
   return `<div class="pr">
+    <p class="pr-stamp">${(() => { const n = new Date(); return `${n.getDate()}. ${n.getMonth() + 1}. ${n.getFullYear()} ${pad(n.getHours())}:${pad(n.getMinutes())}`; })()}</p>
     <h1>${t(e.title)}</h1>
     <p class="pr-big">${isDate(e.date) ? `${cap(WD[toDate(e.date).getDay()])} ${fmtDate(e.date)}` : t(approxText(approxOf(e)) || 'datum neznámé')}${e.departure ? ` · <b>ODJEZD ${t(e.departure)}</b>` : ''}</p>
     <table>
-      ${row('Na místě', t(e.arrive))}${row('Hraní', e.start ? t(e.start) + (e.end ? '–' + t(e.end) : '') : '')}
+      ${row('Na místě', t(arriveOf(e)))}${row('Hraní', e.start ? t(e.start) + (e.end ? '–' + t(e.end) : '') : '')}
       ${row('Místo', t(e.place))}${row('Adresa', t(e.address))}${row('Cesta', e.travel?.km ? `${e.travel.km} km, ${t(fmtDur(e.travel.min))}` : '')}
       ${row('Akce', [t(e.type), e.type === 'Svatba' && e.ceremony ? t(CEREMONY[e.ceremony]) : '', t(instrText(ins).replace(/[🎻🎤🎸]/gu, '').trim())].filter(Boolean).join(' · '))}
       ${row('Peníze', isFree(e) ? 'zdarma' : num(e.fee?.honorar) ? `${money(num(e.fee.honorar))}${onsite ? ` – <b>vybrat na místě (${t(PAY[e.fee.method])})</b>` : e.fee?.method ? ' – ' + t(PAY[e.fee.method]) : ''}` : '')}
@@ -1470,13 +1508,19 @@ function printHtml(e) {
     ${info.length ? `<h2>Co je potřeba vědět</h2><table>${info.map(([l, v]) => row(l, t(v))).join('')}</table>` : ''}
     ${e.notes ? `<h2>Poznámky</h2><p class="pr-notes">${t(e.notes.slice(0, 900))}</p>` : ''}
     ${items.length ? `<h2>Co vzít z domu</h2><ul class="pr-pack">${items.map((x) => `<li>☐ ${t(x)}</li>`).join('')}</ul>` : ''}
-    <p class="pr-foot">Vytištěno z aplikace Cleo ${fmtDate(today())}</p>
   </div>`;
 }
 function printEvent(e) {
   let el = document.getElementById('print-area');
   if (!el) { el = document.createElement('div'); el.id = 'print-area'; document.body.appendChild(el); }
   el.innerHTML = printHtml(e);
+  // Musí se vejít na jednu A4: když je obsah delší, zmenší se písmo (nejvýš na 7 pt).
+  const PX_MM = 96 / 25.4;
+  el.style.cssText = 'display:block;position:absolute;left:-10000px;top:0;width:186mm;background:#fff';
+  let size = 10.5;
+  el.style.fontSize = size + 'pt';
+  while (el.scrollHeight > 271 * PX_MM && size > 7) { size -= 0.25; el.style.fontSize = size + 'pt'; }
+  el.style.cssText = `font-size:${size}pt`;
   setTimeout(() => window.print(), 50);
 }
 
@@ -2041,7 +2085,7 @@ Odpověz POUZE platným JSON bez markdownu:
 }
 U "uprava" uveď v "pole" jen to, co se oproti aktuálním údajům akce mění. Nic si nevymýšlej. Rok doplň podle kontextu, dnes je ${today()}.
 Do "info.repertoar" napiš, co se má hrát (skladby, styl, přání). Do "fee.honorar" domluvenou cenu za hraní.
-Stav: poptávka bez potvrzení = poptavka, potvrzený termín = potvrzeno, zrušení akce klientem = zruseno; "bezodpovedi" jen když z e-mailů výslovně plyne, že klient přestal komunikovat.
+Stav: poptávka bez potvrzení = poptavka, potvrzený termín = potvrzeno, zrušení akce klientem = zruseno, Cleo poptávku odmítla (nemá čas, termín je obsazený, kolize, nehraje to) = zruseno a "shrnuti" začni „Cleo odmítla:“; "bezodpovedi" jen když z e-mailů výslovně plyne, že klient přestal komunikovat.
 Konverzace: citovaný text (předchozí zprávy pod odpovědí) je její součást. Odpovědi Cleo (cleomusic@cleo-music.eu, cleomusic@seznam.cz, podpis Cleo) jsou její návrhy: co Cleo navrhla nebo potvrdila (cena, program, časy, podmínky), uveď v "shrnuti" větou začínající „Cleo navrhla:“ a odpovídající údaje dej do "pole".
 "info.hoste" (počet hostů) vyplňuj jen u firemních akcí; jídlo a pití neeviduj.
 Časy: když si časy v e-mailu odporují nebo nedávají smysl (příjezd po začátku, konec před začátkem), napiš to do "poznamka" (začni „Pozor, časy:“).
@@ -2970,7 +3014,7 @@ function viewSettings() {
   <section class="card"><h2>Co vzít z domu</h2>
     <form id="pack-set" class="stack">
       <span class="tiny">Jedna věc na řádek. U akce se seznam složí podle obsazení: „Vždy“ + housle a/nebo zpěv + kytara.</span>
-      ${[['vzdy', 'Vždy'], ['housle', '🎻 Housle'], ['zpev', '🎤🎸 Zpěv + kytara']].map(([k, l]) => `<div class="field"><label class="lbl" for="f-pack-${k}">${l}</label><textarea class="in" id="f-pack-${k}" name="${k}" rows="5">${esc(packList(k).join('\n'))}</textarea></div>`).join('')}
+      ${[['vzdy', 'Vždy'], ['housle', '🎻 Housle'], ['zpev', '🎤🎸 Zpěv + kytara']].map(([k, l]) => `<div class="field"><label class="lbl" for="f-pack-${k}">${l}</label><textarea class="in fit" id="f-pack-${k}" name="${k}" rows="${Math.max(3, packList(k).length + 1)}">${esc(packList(k).join('\n'))}</textarea></div>`).join('')}
       <button class="btn" type="submit">Uložit</button>
     </form></section>
   <section class="card"><h2>Doprava</h2>
@@ -2985,7 +3029,7 @@ function viewSettings() {
     </form></section>
   <section class="card"><h2>Šablona úkolů</h2>
     <form id="tpl" class="stack"><div class="field"><label class="lbl" for="f-tasks">Každý úkol na nový řádek. Přidá se ke každé nové akci.</label>
-      <textarea class="in" id="f-tasks" name="tasks" rows="9">${esc(taskTemplate().join('\n'))}</textarea></div>
+      <textarea class="in fit" id="f-tasks" name="tasks" rows="${Math.max(4, taskTemplate().length + 1)}">${esc(taskTemplate().join('\n'))}</textarea></div>
       <button class="btn" type="submit">Uložit šablonu</button></form></section>
   <section class="card"><h2>Import z e-mailů</h2>
     <p class="small muted">Hromadné doplnění akcí ze staré pošty: nahrajte cleo-emaily.txt z nástroje Příprava e-mailů, Claude ho projde přes váš API klíč.</p>
@@ -3090,6 +3134,14 @@ document.addEventListener('click', async (ev) => {
       render(true);
     }
     if (a === 'inbox-ok') await deleteDoc(inboxRef(el.dataset.v));
+    // Akce se ruší (Cleo odmítla, klient zrušil): stav „zrušeno“ (nemaže se) a oznámení zmizí z Nových z pošty.
+    if (a === 'inbox-reject') {
+      const it = S.inbox.find((x) => x.id === el.dataset.v);
+      const ev = it && find(it.eventId);
+      if (ev) await updateDoc(evRef(ev.id), { status: 'zruseno', updatedAt: serverTimestamp(), history: arrayUnion(histEntry('ručně', [{ label: 'Stav', from: STATUS[ev.status]?.label || '', to: STATUS.zruseno?.label || 'Zrušeno' }], 'Zrušeno z Nových z pošty')) });
+      if (it) await deleteDoc(inboxRef(it.id));
+      toast('Akce je zrušená');
+    }
     if (a === 'print' && e) printEvent(e);
     if (a === 'edit-title' && e) { S.editTitle = e.id; render(true); const t = document.querySelector('.title-wrap textarea'); if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); } }
     if (a === 'nudge-keep') await updateDoc(evRef(el.dataset.v), { nudgeAt: new Date().toISOString() });
@@ -3129,7 +3181,14 @@ document.addEventListener('click', async (ev) => {
     }
     if (a === 'inbox-open') {
       const it = S.inbox.find((x) => x.id === el.dataset.v);
-      if (it) { S.mail = { text: it.text || '', target: '', busy: false, result: inboxR(it), error: '', inboxId: it.id }; location.hash = '#/email'; }
+      if (it) {
+        const R = inboxR(it);
+        const upr = it.decision === 'uprava' && it.eventId;
+        // Nalezená duplicita: neměnit název, typ ani stav existující akce.
+        if (it.dupOf && R.pole) { delete R.pole.title; delete R.pole.type; if (R.pole.status !== 'zruseno') delete R.pole.status; }
+        S.mail = { text: it.text || '', target: upr ? it.eventId : '', busy: false, result: upr ? { ...R, rozhodnuti: 'uprava', eventId: it.eventId } : R, error: '', inboxId: it.id };
+        location.hash = '#/email';
+      }
     }
     if (a === 'inst' && e) {
       const cur = instrOf(e);
