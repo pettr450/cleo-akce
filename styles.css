@@ -1068,3 +1068,45 @@ textarea.ix.one { resize: none; overflow: hidden; display: block; min-height: 0;
 .card.fold:not([open]) { gap: 0; }
 .card.fold summary { min-height: 32px; }
 .card.fold[open] summary { margin-bottom: 0; }
+
+/* ================= v0.21 ================= */
+/* Bez přiblížení a bez posouvání do stran */
+html { overflow-x: hidden; touch-action: manipulation; }
+body { overflow-x: clip; touch-action: pan-x pan-y; }
+
+/* Jednotné písmo v kartách akce: nadpis 18 tučně · popisek 12 šedě · hodnota 16 normálně · tučně jen to hlavní */
+.rowcard .ix, .rowcard .tl-lbl, .rowcard .tl-row.main .tl-lbl, .rowcard .ix.time, .rowcard .tl-row.main .ix.time { font-size: 16px; font-weight: 400; }
+.rowcard .ix.strong, .rowcard .ix.num, .rowcard .tl-row.main .ix.time { font-weight: 600; }
+.rowcard .ix.small, .rowcard .ix.role { font-size: 14px; font-weight: 400; color: var(--muted); }
+.rowcard .cl { font-size: 12px; font-weight: 700; color: var(--muted); }
+.rowcard .ix.chipsel { font-size: 13.5px; font-weight: 700; }
+#notes { font-size: 16px; line-height: 1.5; overflow: hidden; resize: none; }
+
+/* Kontakt: ikonka na začátku řádku */
+.c-line { gap: 6px; }
+.ic-btn.off { color: var(--muted); opacity: .5; border-color: transparent; background: transparent; cursor: default; }
+.ix.one-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ix.one-line:focus { text-overflow: clip; }
+.gcal-btn { width: 38px; height: 38px; }
+
+@media (max-width: 640px) {
+  /* Horní lišta v detailu: jen ikonky, vejdou se vedle sebe */
+  .dbar .btn-row.tight .bt { display: none; }
+  .dbar .btn-row.tight { overflow: visible; flex-wrap: nowrap; justify-content: flex-end; gap: 6px; }
+  .dbar .btn-row.tight > .btn { width: 40px; min-height: 40px; padding: 0; flex: none; }
+  /* Filtr už nadpis ukazuje */
+  .list-head h2 { display: none; }
+  /* Kontakt: jméno, pod ním role, pak telefon / e-mail / FB-IG každý na svém řádku */
+  .irow.contact { grid-template-columns: minmax(0, 1fr) 34px; gap: 2px 6px; }
+  .irow.contact > [data-k="name"] { grid-column: 1; grid-row: 1; }
+  .irow.contact > .del { grid-column: 2; grid-row: 1; justify-self: end; }
+  .irow.contact > [data-k="role"] { grid-column: 1 / -1; grid-row: 2; padding-top: 0; }
+  .irow.contact > .c-line { grid-column: 1 / -1; }
+  .irow.contact + .irow.contact { margin-top: 8px; }
+  /* Pole na mobilu aspoň 16 px (iPhone menší pole přibližuje), drobnější jen role a hudba */
+  .ix, .in, select, textarea, input { font-size: 16px; }
+  .rowcard .ix.small, .rowcard .ix.role { font-size: 14px; }
+}
+@media (min-width: 900px) {
+  .chead, .irow.contact { grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr) minmax(175px, 1.2fr) minmax(0, 1.6fr) minmax(0, .8fr) 34px; }
+}

@@ -78,6 +78,7 @@ const I = {
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6.3 6.3l2.5 2.5M15.2 15.2l2.5 2.5M6.3 17.7l2.5-2.5M15.2 8.8l2.5-2.5"/>',
   print: '<path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>',
+  at: '<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
   cal: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M12 14v4M10 16h4"/>',
 };
@@ -402,6 +403,14 @@ const S = {
 };
 let unsubs = [];
 const $app = document.getElementById('app');
+// Aplikace se nepřibližuje (iPhone ji jinak sám zvětší při klepnutí do pole a pak jde posouvat do stran).
+(() => {
+  let m = document.querySelector('meta[name="viewport"]');
+  if (!m) { m = document.createElement('meta'); m.name = 'viewport'; document.head.appendChild(m); }
+  m.content = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover';
+  ['gesturestart', 'gesturechange'].forEach((t) => document.addEventListener(t, (ev) => ev.preventDefault(), { passive: false }));
+  document.addEventListener('touchmove', (ev) => { if (ev.touches && ev.touches.length > 1) ev.preventDefault(); }, { passive: false });
+})();
 const find = (id) => S.events.find((e) => e.id === id);
 const evRef = (id) => doc(db, 'events', id);
 const who = () => (S.user?.displayName || S.user?.email || '').split(' ')[0];
@@ -503,7 +512,7 @@ function mobileFields(root) {
   if (!MOBILE.matches || !root) return;
   root.querySelectorAll('input.ix').forEach((i) => {
     const t = (i.getAttribute('type') || 'text').toLowerCase();
-    if (!['text', 'tel', 'email', 'url', 'search'].includes(t) || i.inputMode === 'decimal' || i.inputMode === 'numeric' || i.classList.contains('num')) return;
+    if (!['text', 'tel', 'email', 'url', 'search'].includes(t) || i.classList.contains('one-line') || i.inputMode === 'decimal' || i.inputMode === 'numeric' || i.classList.contains('num')) return;
     const ta = document.createElement('textarea');
     [...i.attributes].forEach((a) => { if (!['type', 'value'].includes(a.name)) ta.setAttribute(a.name, a.value); });
     if (t === 'tel' || t === 'email' || t === 'url') ta.setAttribute('inputmode', t);
@@ -792,7 +801,7 @@ function viewOverview() {
   <div class="ovgrid">
     ${nextBoxHtml()}
     <label class="ovsel-wrap"><span class="sr-only">Zobrazit</span><select id="ovsel" class="in ovsel" aria-label="Které akce zobrazit">
-      <option value="" ${!S.ov ? 'selected' : ''}>Nadcházející akce</option>
+      <option value="" ${!S.ov ? 'selected' : ''}>Nadcházející akce${!S.ov && !S.search && !S.ovDay ? ` (${overviewItems().l.length})` : ''}</option>
       ${OV.map(([k, , label]) => `<option value="${k}" ${S.ov === k ? 'selected' : ''}>${esc(label)} (${S.events.filter(BUCKET[k]).length})</option>`).join('')}
     </select></label>
     <section class="card" id="ov-list">${overviewList()}</section>
@@ -885,9 +894,9 @@ const delBtn = (what) => `<button type="button" class="ic-btn del" data-a="row-d
 const contactEdit = (c = {}, needPhone = false) => `<div class="irow contact">
   <input class="ix strong" data-k="name" value="${esc(c.name)}" placeholder="Jméno" aria-label="Jméno">
   <input class="ix role" data-k="role" value="${esc(c.role)}" placeholder="role (nevěsta…)" aria-label="Role">
-  <span class="wb"><input class="ix ${needPhone && !c.phone ? 'need' : ''}" data-k="phone" type="tel" value="${esc(c.phone)}" placeholder="telefon" aria-label="Telefon">${c.phone ? `<a class="ic-btn" href="tel:${esc(c.phone.replace(/\s/g, ''))}" aria-label="Zavolat">${icon('phone', 15)}</a>` : ''}</span>
-  <span class="wb"><input class="ix" data-k="email" type="email" value="${esc(c.email)}" placeholder="e-mail" aria-label="E-mail">${c.email ? `<a class="ic-btn" href="mailto:${esc(c.email)}" aria-label="Napsat e-mail">${icon('mail', 15)}</a>` : ''}</span>
-  <span class="wb"><input class="ix" data-k="social" value="${esc(c.social)}" placeholder="FB / IG" aria-label="Facebook nebo Instagram">${/^https?:\/\//.test(c.social || '') ? `<a class="ic-btn" href="${esc(c.social)}" target="_blank" rel="noopener" aria-label="Otevřít profil">${icon('right', 15)}</a>` : ''}</span>
+  <span class="wb c-line">${c.phone ? `<a class="ic-btn" href="tel:${esc(c.phone.replace(/\s/g, ''))}" aria-label="Zavolat">${icon('phone', 15)}</a>` : `<span class="ic-btn off" aria-hidden="true">${icon('phone', 15)}</span>`}<input class="ix one-line ${needPhone && !c.phone ? 'need' : ''}" data-k="phone" type="tel" value="${esc(c.phone)}" placeholder="telefon" aria-label="Telefon"></span>
+  <span class="wb c-line">${c.email ? `<a class="ic-btn" href="mailto:${esc(c.email)}" aria-label="Napsat e-mail">${icon('mail', 15)}</a>` : `<span class="ic-btn off" aria-hidden="true">${icon('mail', 15)}</span>`}<input class="ix one-line" data-k="email" type="email" value="${esc(c.email)}" placeholder="e-mail" aria-label="E-mail"></span>
+  <span class="wb c-line">${/^https?:\/\//.test(c.social || '') ? `<a class="ic-btn" href="${esc(c.social)}" target="_blank" rel="noopener" aria-label="Otevřít profil">${icon('at', 15)}</a>` : `<span class="ic-btn off" aria-hidden="true">${icon('at', 15)}</span>`}<input class="ix one-line" data-k="social" value="${esc(c.social)}" placeholder="FB / IG" aria-label="Facebook nebo Instagram"></span>
   ${delBtn('kontakt')}
 </div>`;
 const planEdit = (p = {}) => `<div class="irow plan tl-row ${p.auto ? 'auto' : ''}"><span class="tl-dot" aria-hidden="true"></span>
@@ -957,8 +966,8 @@ function eventRows(d, mode) {
     <div class="kde ${D && addr ? 'withmap' : ''}">
       <div class="kde-f">
         <div class="cells kde-cells">
-          ${cell('Místo', F.input('place', d.place, 'např. Vila Stiassni, Brno', 'text', need(d.place || d.address), 'autocomplete="off"') + '<span class="fhint">Jak se místu říká. Když chybí adresa, podle místa ji najdu.</span>')}
-          ${cell('Adresa', F.input('address', d.address, 'ulice a číslo, obec', 'text', need(d.address && (!D || isPreciseAddr(d))), 'data-ac="addr" autocomplete="off"') + '<span class="fhint">Pro navigaci a dopravu. Začněte psát a vyberte z návrhů.</span>', 'acwrap')}
+          ${cell('Vyhledat místo', F.input('place', d.place, 'např. Vila Stiassni, Brno', 'text', need(d.place || d.address), 'autocomplete="off"'))}
+          ${cell('Adresa', F.input('address', d.address, 'ulice a číslo, obec', 'text', need(d.address && (!D || isPreciseAddr(d))), 'data-ac="addr" autocomplete="off"'), 'acwrap')}
         </div>
         ${D && d.address && !isPreciseAddr(d) ? `<div class="hint t-red">Tohle je jen obec nebo místo bez čísla. Doplňte ulici a číslo, vyberte místo z návrhů, nebo <button class="linkbtn" data-a="addr-ok">potvrďte, že adresa stačí</button>.</div>` : ''}
         ${D ? `<div id="addr-sug">${addrSugHtml(d)}</div><div id="addr-check">${addrCheckHtml(d)}</div><div id="travel-line" class="small">${travelLine(d)}</div>`
@@ -973,7 +982,7 @@ function eventRows(d, mode) {
 
   <section class="card rowcard ${stCls(BS?.kdy)}">
     <div class="rowhead"><h2>Kdy a harmonogram${soon && !z ? ` <span class="soon">${soon}</span>` : ''}</h2>
-      ${D && isDate(d.date) && !z ? `<a class="btn btn-sm" href="${esc(gcalLink(d))}" target="_blank" rel="noopener" data-a="gcal">${ICON_CAL} Google Kalendář</a>` : ''}</div>
+      ${D && isDate(d.date) && !z ? `<a class="ic-btn gcal-btn" href="${esc(gcalLink(d))}" target="_blank" rel="noopener" data-a="gcal" aria-label="Přidat do Google Kalendáře" title="Google Kalendář">${ICON_CAL}</a>` : ''}</div>
     <div class="kdy-date">
       ${cell('Datum', F.input('date', d.date, '', 'date', need(isDate(d.date))))}
       ${!isDate(d.date) ? `<label class="approx-row"><span class="small">Přesné datum zatím není? Přibližně:</span>
@@ -994,17 +1003,16 @@ function eventRows(d, mode) {
   </section>
 
   <section class="card rowcard ${stCls(BS?.penize)}">
-    <div class="rowhead"><h2>Peníze</h2>${D && !z && !isFree(d) ? `<span class="small">Cena <b>${money(total(d))}</b>${num(fee.cestovne) ? ` (z toho doprava ${money(num(fee.cestovne))})` : ''} · zbývá přijmout <b>${money(Math.max(0, total(d) - paid(d)))}</b></span>` : ''}</div>
+    <div class="rowhead"><h2>Peníze</h2></div>
     <div class="cells money6">
       ${cell('Honorář', `<span class="wb">${F.input('fee.honorar', honVal, 'doplnit', 'text', 'num ' + (isFree(d) ? 'free' : need(num(fee.honorar))), 'inputmode="text"')}<button type="button" class="chipbtn ${isFree(d) ? 'on' : ''}" data-a="${D ? 'free' : 'free-form'}" aria-pressed="${isFree(d)}">Zdarma</button></span>`)}
       ${cell(`<span title="${d.travel?.km ? esc(travelFormula(d.travel)) : 'Spočítá se z adresy'}">Doprava (v ceně)</span>`, F.input('fee.cestovne', fee.cestovne, '0', 'text', 'num', 'inputmode="decimal"'))}
       ${cell('Záloha', F.select('fee.zalohaRequired', [['', 'zatím nevíme'], ['ano', 'ano, posílá se'], ['ne', 'neposílá se']], fee.zalohaRequired || '', 'Záloha'))}
-      ${fee.zalohaRequired !== 'ne' ? cell('Výše zálohy', F.input('fee.zaloha', fee.zaloha, '0', 'text', 'num', 'inputmode="decimal"')) : ''}
+      ${fee.zalohaRequired === 'ano' ? cell('Výše zálohy', F.input('fee.zaloha', fee.zaloha, '0', 'text', 'num', 'inputmode="decimal"')) : ''}
       ${cell('Platba', F.select('fee.method', Object.entries(PAY), fee.method || 'faktura', 'Způsob platby'))}
-      ${cell('Číslo faktury', F.input('fee.invoice', fee.invoice, 'doplnit'))}
     </div>
     ${D ? `<div class="row" style="justify-content:flex-start">
-      ${fee.zalohaRequired !== 'ne' && (num(fee.zaloha) || fee.zalohaRequired === 'ano') ? `<label class="check"><input type="checkbox" data-c="zaloha" ${fee.zalohaPaid ? 'checked' : ''}> Záloha přijata</label>` : ''}
+      ${fee.zalohaRequired === 'ano' ? `<label class="check"><input type="checkbox" data-c="zaloha" ${fee.zalohaPaid ? 'checked' : ''}> Záloha přijata</label>` : ''}
       ${ONSITE.includes(fee.method) ? `<label class="check"><input type="checkbox" data-c="eet" ${fee.eet ? 'checked' : ''}> Zaevidováno v EET</label>` : ''}
       ${fee.paidAt ? `<span class="tiny">Zaplaceno ${esc(fmtDate(fee.paidAt))}</span>` : ''}
       ${d.status !== 'zaplaceno' && !z && total(d) ? '<button class="btn btn-sm" data-a="paid">Označit jako zaplaceno</button>' : ''}</div>
@@ -1680,11 +1688,11 @@ function viewDetail(e) {
   return `
   <div class="dhead">
   <div class="row dbar"><a class="btn btn-icon" href="#/prehled" aria-label="Zpět na přehled">${icon('back')}</a>
-    <div class="btn-row tight"><a class="btn btn-sm" href="#/email?akce=${e.id}" title="E-mail, zprávu nebo odpověď z Googlu – Claude z ní doplní údaje">${icon('mail', 15)} Vložit text</a>
-    <a class="btn btn-sm" href="${googleUrl(e)}" target="_blank" rel="noopener" title="Zdarma: otevře Google. Odpověď zkopírujte do Vložit text.">${icon('globe', 15)} Google</a>
-    <button class="btn btn-sm" data-a="web-lookup" title="Claude prohledá internet sám">${icon('spark', 15)} Vyhledat (1–3 Kč)</button>
-    <button class="btn btn-sm" data-a="draft" title="Claude projde všechny e-maily akce, napíše, na co se čeká, a připraví e-mail klientovi (asi 1 Kč)" ${S.drafting === e.id ? 'disabled' : ''}>${icon('pen', 15)} ${S.drafting === e.id ? 'Připravuji…' : 'Připravit e-mail'}</button>
-    <button class="btn btn-sm" data-a="print" title="Vytisknout souhrn akce na jednu A4 do auta">${icon('print', 15)} Tisk</button></div></div>
+    <div class="btn-row tight"><a class="btn btn-sm" href="#/email?akce=${e.id}" title="E-mail, zprávu nebo odpověď z Googlu – Claude z ní doplní údaje">${icon('mail', 15)}<span class="bt"> Vložit text</span></a>
+    <a class="btn btn-sm" href="${googleUrl(e)}" target="_blank" rel="noopener" title="Zdarma: otevře Google. Odpověď zkopírujte do Vložit text.">${icon('globe', 15)}<span class="bt"> Google</span></a>
+    <button class="btn btn-sm" data-a="web-lookup" title="Claude prohledá internet sám">${icon('spark', 15)}<span class="bt"> Vyhledat (1–3 Kč)</span></button>
+    <button class="btn btn-sm" data-a="draft" title="Claude projde všechny e-maily akce, napíše, na co se čeká, a připraví e-mail klientovi (asi 1 Kč)" ${S.drafting === e.id ? 'disabled' : ''}>${icon('pen', 15)}<span class="bt"> ${S.drafting === e.id ? 'Připravuji…' : 'Připravit e-mail'}</span></button>
+    <button class="btn btn-sm" data-a="print" title="Vytisknout souhrn akce na jednu A4 do auta">${icon('print', 15)}<span class="bt"> Tisk</span></button></div></div>
     <div class="hero-head">
       <div class="title-wrap">${S.editTitle === e.id ? F.area('title', e.title, 'Název akce', 'h1' + (z ? ' strike' : ''))
         : `<h1 class="ev-h1 ${z ? 'strike' : ''}"><span>${esc(e.title || 'Bez názvu')}</span><span class="title-suf">${titleSuffix(e)}</span></h1><button class="btn btn-icon btn-sm edit-title" data-a="edit-title" aria-label="Upravit název" title="Upravit název">✎</button>`}</div>
@@ -1710,9 +1718,14 @@ function viewDetail(e) {
   ${eventRows(e, 'detail')}
 
   <section class="card rowcard"><label class="rowhead" for="notes"><h2>Poznámky</h2></label>
-    <textarea id="notes" class="in" rows="3">${esc(e.notes)}</textarea>${staleNotesHtml(e)}</section>
+    <textarea id="notes" class="in auto notes" rows="3">${esc(e.notes)}</textarea>${staleNotesHtml(e)}</section>
 
   ${packHtml(e)}
+
+  <details class="card fold"><summary><h2>E-maily</h2><span class="tiny">${mails.length}</span></summary>
+    ${mails.length ? mails.map((m) => `<details class="mail"><summary>${esc(m.summary || 'E-mail')}<span class="tiny">vloženo ${esc(fmtWhen(m.at))}${m.by ? ' · ' + esc(m.by) : ''}</span></summary><pre>${esc(m.text)}</pre></details>`).join('')
+      : '<p class="small muted">Zatím žádné.</p>'}
+  </details>
 
   <section class="card rowcard"><div class="rowhead"><h2>Co je potřeba vyřídit</h2>${tasks.length ? `<span class="tiny">${tasksDone(e)} z ${tasks.length}</span>` : ''}</div>
     <div class="tasks two">${tasks.map((t) => `<button class="task" data-a="task" data-v="${t.i}" aria-pressed="${!!t.done}"><span class="box">${icon('check', 14)}</span><span>${esc(t.label)}</span></button>`).join('')}</div>
@@ -1728,11 +1741,6 @@ function viewDetail(e) {
     <div class="grid2"><div class="field"><label class="lbl" for="doc-name">Název</label><input class="in" id="doc-name" placeholder="Smlouva, noty…"></div>
       <div class="field"><label class="lbl" for="doc-url">Odkaz (Google Disk)</label><input class="in" id="doc-url" type="url" placeholder="https://drive.google.com/…"></div></div>
     <button class="btn btn-sm" data-a="doc-add">Přidat dokument</button>
-  </details>
-
-  <details class="card fold"><summary><h2>E-maily</h2><span class="tiny">${mails.length}</span></summary>
-    ${mails.length ? mails.map((m) => `<details class="mail"><summary>${esc(m.summary || 'E-mail')}<span class="tiny">vloženo ${esc(fmtWhen(m.at))}${m.by ? ' · ' + esc(m.by) : ''}</span></summary><pre>${esc(m.text)}</pre></details>`).join('')
-      : '<p class="small muted">Zatím žádné.</p>'}
   </details>
 
   <details class="card fold"><summary><h2>Historie změn</h2><span class="tiny">${hist.length}</span></summary>
